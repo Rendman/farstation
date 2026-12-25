@@ -1,0 +1,9 @@
+[Desktop Entry]
+Type=X-GNOME-Metatheme
+Name=FarStation
+Comment=Square beveled windows with a muted purple accent
+
+[X-GNOME-Metatheme]
+GtkTheme=FarStation
+MetacityTheme=FarStation
+IconTheme=FarStation

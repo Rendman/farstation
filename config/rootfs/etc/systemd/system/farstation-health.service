@@ -1,0 +1,14 @@
+[Unit]
+Description=FarStation boot readiness check
+After=lightdm.service NetworkManager.service
+Wants=lightdm.service NetworkManager.service
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/sbin/farstation-health
+TimeoutStartSec=120
+StandardOutput=journal+console
+StandardError=journal+console
+
+[Install]
+WantedBy=graphical.target

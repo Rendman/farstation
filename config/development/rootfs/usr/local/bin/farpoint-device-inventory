@@ -1,0 +1,42 @@
+#!/usr/bin/python3
+"""Run on the physical client's local desktop; emit read-only hardware evidence."""
+from datetime import datetime, timezone
+import json
+from pathlib import Path
+import platform
+import subprocess
+
+
+def capture(argv):
+    try:
+        result = subprocess.run(argv, text=True, stdout=subprocess.PIPE,
+                                stderr=subprocess.STDOUT, timeout=30, check=False)
+        return {'command': argv, 'status': result.returncode, 'output': result.stdout}
+    except (OSError, subprocess.TimeoutExpired) as error:
+        return {'command': argv, 'status': None, 'error': str(error)}
+
+
+def main():
+    report = {'recorded_utc': datetime.now(timezone.utc).isoformat(),
+              'hostname': platform.node(), 'kernel': platform.release(),
+              'warning': 'Physical evidence only if this command ran on the thin client.',
+              'checks': [capture(command) for command in (
+                  ['lspci', '-nnk'], ['vainfo'], ['glxinfo', '-B'],
+                  ['xrandr', '--query'], ['xrandr', '--listmonitors'],
+                  ['ip', '-br', 'address'], ['ip', 'route'])]}
+    report['network'] = []
+    for interface in sorted(Path('/sys/class/net').iterdir()):
+        if interface.name == 'lo':
+            continue
+        values = {'interface': interface.name, 'ethtool': capture(['ethtool', interface.name])}
+        for field in ('speed', 'duplex', 'operstate', 'carrier'):
+            try:
+                values[field] = (interface / field).read_text().strip()
+            except OSError as error:
+                values[field] = {'error': str(error)}
+        report['network'].append(values)
+    print(json.dumps(report, indent=2))
+
+
+if __name__ == '__main__':
+    main()

@@ -1,0 +1,7 @@
+[Desktop Entry]
+Type=Application
+Name=FarStation Start-up Notice
+Comment=Explains a start-up from the backup firmware or in safe mode (does nothing after a normal start)
+Exec=/usr/local/bin/farstation-boot-notice
+Terminal=false
+NoDisplay=true

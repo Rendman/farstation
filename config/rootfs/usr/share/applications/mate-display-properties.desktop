@@ -1,0 +1,9 @@
+[Desktop Entry]
+Type=Application
+Name=Displays
+Comment=Configure monitors, resolution, and arrangement
+Exec=mate-display-properties
+Icon=/usr/share/icons/farstation/displays.svg
+Terminal=false
+Categories=Settings;HardwareSettings;
+OnlyShowIn=MATE;

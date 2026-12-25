@@ -1,0 +1,75 @@
+<metacity_theme>
+<info><name>FarStation</name><author>FarStation</author><copyright>FarStation, 2026</copyright><date>2026-10-10</date><description>Square beveled appliance window frames.</description></info>
+<frame_geometry name="normal" rounded_top_left="false" rounded_top_right="false" rounded_bottom_left="false" rounded_bottom_right="false">
+<distance name="left_width" value="4"/><distance name="right_width" value="4"/><distance name="bottom_height" value="4"/>
+<distance name="left_titlebar_edge" value="4"/><distance name="right_titlebar_edge" value="4"/>
+<distance name="button_width" value="24"/><distance name="button_height" value="22"/><distance name="title_vertical_pad" value="5"/>
+<border name="title_border" left="8" right="8" top="3" bottom="3"/><border name="button_border" left="2" right="2" top="3" bottom="3"/>
+</frame_geometry>
+<frame_geometry name="max" parent="normal"><distance name="left_width" value="0"/><distance name="right_width" value="0"/><distance name="bottom_height" value="0"/></frame_geometry>
+<frame_geometry name="border" parent="normal" has_title="false"><distance name="title_vertical_pad" value="0"/><border name="title_border" left="0" right="0" top="0" bottom="0"/><border name="button_border" left="0" right="0" top="0" bottom="0"/></frame_geometry>
+
+<draw_ops name="active"><rectangle color="#A47DAB" filled="true" x="0" y="0" width="width" height="height"/><line color="#f4f1eb" x1="0" y1="0" x2="width-1" y2="0"/><line color="#f4f1eb" x1="0" y1="0" x2="0" y2="height-1"/><line color="#79736c" x1="0" y1="height-1" x2="width-1" y2="height-1"/><line color="#79736c" x1="width-1" y1="0" x2="width-1" y2="height-1"/></draw_ops>
+<draw_ops name="inactive"><rectangle color="#aaa3ac" filled="true" x="0" y="0" width="width" height="height"/><line color="#f4f1eb" x1="0" y1="0" x2="width-1" y2="0"/><line color="#f4f1eb" x1="0" y1="0" x2="0" y2="height-1"/><line color="#79736c" x1="0" y1="height-1" x2="width-1" y2="height-1"/><line color="#79736c" x1="width-1" y1="0" x2="width-1" y2="height-1"/></draw_ops>
+<draw_ops name="button"><rectangle color="#d5d1c8" filled="true" x="0" y="0" width="width" height="height"/><line color="#f4f1eb" x1="0" y1="0" x2="width-1" y2="0"/><line color="#f4f1eb" x1="0" y1="0" x2="0" y2="height-1"/><line color="#79736c" x1="0" y1="height-1" x2="width-1" y2="height-1"/><line color="#79736c" x1="width-1" y1="0" x2="width-1" y2="height-1"/></draw_ops>
+<draw_ops name="pressed"><rectangle color="#c5c0b7" filled="true" x="0" y="0" width="width" height="height"/><line color="#79736c" x1="0" y1="0" x2="width-1" y2="0"/><line color="#f4f1eb" x1="0" y1="0" x2="0" y2="height-1"/><line color="#79736c" x1="0" y1="height-1" x2="width-1" y2="height-1"/><line color="#79736c" x1="width-1" y1="0" x2="width-1" y2="height-1"/></draw_ops>
+<draw_ops name="title_active"><title color="#ffffff" x="0" y="(height-title_height)/2"/></draw_ops>
+<draw_ops name="title_inactive"><title color="#302b32" x="0" y="(height-title_height)/2"/></draw_ops>
+<draw_ops name="blank"/>
+<draw_ops name="close_normal"><include name="button"/><line color="#a33636" width="2" x1="8" y1="7" x2="width-8" y2="height-7"/><line color="#a33636" width="2" x1="width-8" y1="7" x2="8" y2="height-7"/></draw_ops>
+<draw_ops name="close_prelight"><include name="button"/><line color="#a33636" width="2" x1="8" y1="7" x2="width-8" y2="height-7"/><line color="#a33636" width="2" x1="width-8" y1="7" x2="8" y2="height-7"/></draw_ops>
+<draw_ops name="close_pressed"><include name="pressed"/><line color="#a33636" width="2" x1="8" y1="7" x2="width-8" y2="height-7"/><line color="#a33636" width="2" x1="width-8" y1="7" x2="8" y2="height-7"/></draw_ops>
+<draw_ops name="minimize_normal"><include name="button"/><rectangle color="#302b32" filled="true" x="7" y="height-8" width="width-14" height="2"/></draw_ops>
+<draw_ops name="minimize_prelight"><include name="button"/><rectangle color="#302b32" filled="true" x="7" y="height-8" width="width-14" height="2"/></draw_ops>
+<draw_ops name="minimize_pressed"><include name="pressed"/><rectangle color="#302b32" filled="true" x="7" y="height-8" width="width-14" height="2"/></draw_ops>
+<draw_ops name="maximize_normal"><include name="button"/><rectangle color="#302b32" filled="false" x="7" y="6" width="width-14" height="height-12"/><line color="#302b32" x1="7" y1="8" x2="width-7" y2="8"/></draw_ops>
+<draw_ops name="maximize_prelight"><include name="button"/><rectangle color="#302b32" filled="false" x="7" y="6" width="width-14" height="height-12"/><line color="#302b32" x1="7" y1="8" x2="width-7" y2="8"/></draw_ops>
+<draw_ops name="maximize_pressed"><include name="pressed"/><rectangle color="#302b32" filled="false" x="7" y="6" width="width-14" height="height-12"/><line color="#302b32" x1="7" y1="8" x2="width-7" y2="8"/></draw_ops>
+<draw_ops name="menu_normal"><include name="button"/><line color="#302b32" x1="7" y1="7" x2="width-7" y2="7"/><line color="#302b32" x1="7" y1="11" x2="width-7" y2="11"/><line color="#302b32" x1="7" y1="15" x2="width-7" y2="15"/></draw_ops>
+<draw_ops name="menu_prelight"><include name="button"/><line color="#302b32" x1="7" y1="7" x2="width-7" y2="7"/><line color="#302b32" x1="7" y1="11" x2="width-7" y2="11"/><line color="#302b32" x1="7" y1="15" x2="width-7" y2="15"/></draw_ops>
+<draw_ops name="menu_pressed"><include name="pressed"/><line color="#302b32" x1="7" y1="7" x2="width-7" y2="7"/><line color="#302b32" x1="7" y1="11" x2="width-7" y2="11"/><line color="#302b32" x1="7" y1="15" x2="width-7" y2="15"/></draw_ops>
+<frame_style name="inactive" geometry="normal"><piece position="entire_background" draw_ops="inactive"/><piece position="title" draw_ops="title_inactive"/>
+<button function="close" state="normal" draw_ops="close_normal"/>
+<button function="close" state="prelight" draw_ops="close_prelight"/>
+<button function="close" state="pressed" draw_ops="close_pressed"/>
+<button function="minimize" state="normal" draw_ops="minimize_normal"/>
+<button function="minimize" state="prelight" draw_ops="minimize_prelight"/>
+<button function="minimize" state="pressed" draw_ops="minimize_pressed"/>
+<button function="maximize" state="normal" draw_ops="maximize_normal"/>
+<button function="maximize" state="prelight" draw_ops="maximize_prelight"/>
+<button function="maximize" state="pressed" draw_ops="maximize_pressed"/>
+<button function="menu" state="normal" draw_ops="menu_normal"/>
+<button function="menu" state="prelight" draw_ops="menu_prelight"/>
+<button function="menu" state="pressed" draw_ops="menu_pressed"/>
+</frame_style><frame_style name="active" geometry="normal" parent="inactive"><piece position="entire_background" draw_ops="active"/><piece position="title" draw_ops="title_active"/></frame_style><frame_style name="max_active" geometry="max" parent="active"/><frame_style name="max_inactive" geometry="max" parent="inactive"/><frame_style name="border" geometry="border" parent="inactive"><piece position="title" draw_ops="blank"/></frame_style>
+<frame_style_set name="normal">
+<frame focus="yes" state="normal" resize="both" style="active"/>
+<frame focus="no" state="normal" resize="both" style="inactive"/>
+<frame focus="yes" state="maximized" style="max_active"/>
+<frame focus="no" state="maximized" style="max_inactive"/>
+<frame focus="yes" state="shaded" style="active"/>
+<frame focus="no" state="shaded" style="inactive"/>
+<frame focus="yes" state="maximized_and_shaded" style="max_active"/>
+<frame focus="no" state="maximized_and_shaded" style="max_inactive"/>
+</frame_style_set>
+<frame_style_set name="border">
+<frame focus="yes" state="normal" resize="both" style="border"/>
+<frame focus="no" state="normal" resize="both" style="border"/>
+<frame focus="yes" state="maximized" style="border"/>
+<frame focus="no" state="maximized" style="border"/>
+<frame focus="yes" state="shaded" style="border"/>
+<frame focus="no" state="shaded" style="border"/>
+<frame focus="yes" state="maximized_and_shaded" style="border"/>
+<frame focus="no" state="maximized_and_shaded" style="border"/>
+</frame_style_set>
+<window type="normal" style_set="normal"/>
+<window type="dialog" style_set="normal"/>
+<window type="modal_dialog" style_set="normal"/>
+<window type="menu" style_set="normal"/>
+<window type="utility" style_set="normal"/>
+<window type="border" style_set="border"/>
+<menu_icon function="close" state="normal" draw_ops="close_normal"/>
+<menu_icon function="maximize" state="normal" draw_ops="maximize_normal"/>
+<menu_icon function="unmaximize" state="normal" draw_ops="maximize_normal"/>
+<menu_icon function="minimize" state="normal" draw_ops="minimize_normal"/>
+</metacity_theme>

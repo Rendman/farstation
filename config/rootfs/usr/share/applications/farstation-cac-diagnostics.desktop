@@ -1,0 +1,9 @@
+[Desktop Entry]
+Type=Application
+Name=CAC Diagnostics
+Comment=Check the card, reader, middleware, and certificate trust chain
+Exec=/usr/local/bin/farstation-cac-diagnostics
+Icon=/usr/share/icons/FarStation/scalable/apps/cac-diagnostics.svg
+Terminal=false
+Categories=Settings;HardwareSettings;
+OnlyShowIn=MATE;

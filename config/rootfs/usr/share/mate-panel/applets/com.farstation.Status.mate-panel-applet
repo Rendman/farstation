@@ -1,0 +1,12 @@
+[Applet Factory]
+Id=FarStationStatusAppletFactory
+InProcess=false
+Location=/usr/local/bin/farstation-status
+Name=FarStation Status
+Description=Thin-client network status
+
+[FarStationStatusApplet]
+Name=Device Status
+Description=Hostname and IP address
+Icon=network-workgroup
+Platforms=X11;

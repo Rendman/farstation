@@ -1,0 +1,8 @@
+[Desktop Entry]
+Type=Application
+Name=Firmware Update
+Comment=Install firmware into the inactive slot
+Exec=/usr/local/bin/farstation-firmware-update
+Icon=/usr/share/icons/farstation/firmware-update.svg
+Categories=Settings;
+Terminal=false

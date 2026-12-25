@@ -1,0 +1,48 @@
+#!/usr/bin/python3
+"""Searchable local time-zone picker without an external dialog utility."""
+from pathlib import Path
+import sys
+from zoneinfo import available_timezones
+sys.path.insert(0, '/usr/local/lib/farstation')
+from ui import Gtk, run_operation
+
+
+def main():
+    current = str(Path('/etc/localtime').resolve()).split('/zoneinfo/')[-1]
+    dialog = Gtk.Dialog(title='Time Zone')
+    dialog.set_default_size(460, 540)
+    dialog.add_buttons('Cancel', Gtk.ResponseType.CANCEL, 'Apply', Gtk.ResponseType.OK)
+    box = dialog.get_content_area()
+    box.set_spacing(10)
+    box.set_border_width(12)
+    box.pack_start(Gtk.Label(label='Current time zone: ' + current), False, False, 0)
+    search = Gtk.SearchEntry()
+    search.set_placeholder_text('Search, for example Chicago or New_York')
+    box.pack_start(search, False, False, 0)
+    store = Gtk.ListStore(str)
+    for zone in sorted(available_timezones()):
+        store.append([zone])
+    filtered = store.filter_new()
+    filtered.set_visible_func(lambda model, iterator, _data: search.get_text().casefold() in model[iterator][0].casefold())
+    search.connect('search-changed', lambda *_: filtered.refilter())
+    view = Gtk.TreeView(model=filtered)
+    view.append_column(Gtk.TreeViewColumn('Time Zone', Gtk.CellRendererText(), text=0))
+    view.connect('row-activated', lambda *_: dialog.response(Gtk.ResponseType.OK))
+    scroll = Gtk.ScrolledWindow()
+    scroll.add(view)
+    box.pack_start(scroll, True, True, 0)
+    dialog.set_response_sensitive(Gtk.ResponseType.OK, False)
+    view.get_selection().connect('changed', lambda selection: dialog.set_response_sensitive(Gtk.ResponseType.OK, selection.count_selected_rows() > 0))
+    dialog.show_all()
+    response = dialog.run()
+    model, iterator = view.get_selection().get_selected()
+    zone = model[iterator][0] if iterator is not None else None
+    dialog.destroy()
+    if response == Gtk.ResponseType.OK and zone:
+        run_operation('Time Zone', 'Saving the selected local time zone…',
+                      ['pkexec', '/usr/local/sbin/farstation-set-timezone', zone],
+                      'Time zone saved. Close Horizon and reconnect your remote desktop to apply it there.')
+
+
+if __name__ == '__main__':
+    main()

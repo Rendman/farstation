@@ -1,0 +1,9 @@
+# Apply the appliance layout even when persistence contains an older layout.
+/org/mate/panel/general/object-id-list
+/org/mate/panel/general/toplevel-id-list
+/org/mate/panel/objects/status/
+/org/mate/panel/objects/menu/
+/org/mate/panel/objects/clock/
+/org/mate/panel/objects/power/
+/org/mate/panel/objects/notification/
+/org/mate/panel/toplevels/bottom/

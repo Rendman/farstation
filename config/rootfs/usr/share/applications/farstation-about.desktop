@@ -1,0 +1,10 @@
+[Desktop Entry]
+Type=Application
+Name=About FarStation
+Comment=This firmware, its slot and the software it carries
+Exec=/usr/local/bin/farstation-about
+Icon=/usr/share/icons/FarStation/scalable/apps/help-about.svg
+Terminal=false
+NoDisplay=true
+Categories=System;
+OnlyShowIn=MATE;

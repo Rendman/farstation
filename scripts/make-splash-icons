@@ -1,0 +1,50 @@
+#!/usr/bin/env python3
+"""Draws the boot splash's stage icons (config/rootfs/usr/share/plymouth/themes/farstation/icon-*.png).
+
+Run by hand after changing a drawing (needs rsvg-convert); the PNGs are committed, the build only copies them.
+Each icon is white line art on a 96-unit grid: NAME.png lit (with a lilac glow), NAME-dim.png not yet reached.
+"""
+from pathlib import Path
+import subprocess
+import tempfile
+
+THEME = Path(__file__).resolve().parents[1] / 'config/rootfs/usr/share/plymouth/themes/farstation'
+HEAD = ('<svg xmlns="http://www.w3.org/2000/svg" width="192" height="192" viewBox="-24 -24 144 144"><defs>'
+        '<filter id="g" x="-50%" y="-50%" width="200%" height="200%"><feGaussianBlur stdDeviation="5"/></filter>'
+        '</defs>')
+LINE = 'fill="none" stroke-linecap="round" stroke-linejoin="round"'
+# In boot order: kernel, root filesystem, devices (udev), network, sound and Bluetooth, desktop.
+ICONS = {
+    'firmware': '<rect x="24" y="24" width="48" height="48" rx="6"/><rect x="38" y="38" width="20" height="20" rx="2"/>'
+                + ''.join(f'<path d="M{x} 12v12M{x} 72v12M12 {x}h12M72 {x}h12"/>' for x in (36, 48, 60)),
+    'storage': '<rect x="14" y="26" width="68" height="44" rx="8"/><path d="M14 54h68"/>'
+               '<circle cx="68" cy="62" r="1.5"/><path d="M24 62h20"/>',
+    'devices': '<path d="M48 12v64"/><path d="M40 22l8-10 8 10"/><path d="M48 58L28 46V36"/>'
+               '<circle cx="28" cy="32" r="4"/><path d="M48 50l20-12v-8"/><rect x="63" y="22" width="10" height="9"/>'
+               '<circle cx="48" cy="80" r="7"/>',
+    'network': '<circle cx="48" cy="48" r="34"/><path d="M14 48h68"/>'
+               '<path d="M48 14c-12 10-16 22-16 34s4 24 16 34"/><path d="M48 14c12 10 16 22 16 34s-4 24-16 34"/>',
+    'sound': '<path d="M16 38h14l18-16v52L30 58H16z"/><path d="M60 36c5 4 5 20 0 24"/>'
+             '<path d="M70 28c10 8 10 32 0 40"/>',
+    'desktop': '<rect x="12" y="16" width="72" height="50" rx="5"/><path d="M38 80h20M48 66v14"/>'
+               '<path d="M24 30h22M24 40h14"/>',
+}
+
+
+def svg(body, lit):
+    glow = f'<g {LINE} stroke="#c9a2d1" stroke-width="9" filter="url(#g)" opacity=".85">{body}</g>' if lit else ''
+    color = '#ffffff' if lit else '#e6d8ea'
+    return HEAD + glow + f'<g {LINE} stroke="{color}" stroke-width="5">{body}</g></svg>'
+
+
+def main():
+    with tempfile.TemporaryDirectory() as tmp:
+        for name, body in ICONS.items():
+            for suffix, lit in (('', True), ('-dim', False)):
+                source = Path(tmp) / f'{name}{suffix}.svg'
+                source.write_text(svg(body, lit))
+                subprocess.run(['rsvg-convert', source, '-o', THEME / f'icon-{name}{suffix}.png'], check=True)
+
+
+if __name__ == '__main__':
+    main()

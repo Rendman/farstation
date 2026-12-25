@@ -1,0 +1,46 @@
+#!/usr/bin/python3
+"""After a start that fell back (the boot menu's boot counter, config/grub.cfg), says so once, in plain words.
+Shown to whoever sits at the device, so it asks them to tell their administrator rather than to fix anything."""
+import subprocess
+import sys
+
+TEXT = {
+    'fallback': ('FarStation started its previous firmware',
+                 'FarStation could not start its current firmware, so it started the previous version instead. '
+                 'Everything should work as usual.\n\nPlease tell your administrator.'),
+    'safe': ('FarStation started in safe mode',
+             'FarStation could not start normally, so it started without your saved settings. Saved networks, '
+             'Bluetooth devices and paired computers are not available until it starts normally again.\n\n'
+             'Please tell your administrator.'),
+}
+
+
+def boot_mode(cmdline):
+    for word in cmdline.split():
+        if word.startswith('farstation.boot='):
+            return word.partition('=')[2]
+    return None
+
+
+def main():
+    mode = boot_mode(open('/proc/cmdline').read())
+    if mode not in TEXT:
+        return 0
+    sys.path.insert(0, '/usr/local/lib/farstation')
+    from ui import Gtk
+    title, text = TEXT[mode]
+    dialog = Gtk.MessageDialog(modal=True, message_type=Gtk.MessageType.WARNING, text=title)
+    dialog.format_secondary_text(text)
+    if mode == 'safe':
+        dialog.add_button('Restart Normally', 1)
+    dialog.add_button('Close', Gtk.ResponseType.CLOSE)
+    dialog.set_position(Gtk.WindowPosition.CENTER)
+    response = dialog.run()
+    dialog.destroy()
+    if response == 1:
+        subprocess.run(['pkexec', '/usr/local/sbin/farstation-restart-normally'])
+    return 0
+
+
+if __name__ == '__main__':
+    sys.exit(main())

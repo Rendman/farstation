@@ -1,0 +1,13 @@
+[Unit]
+Description=Set FarStation hostname from the physical MAC address
+Wants=systemd-udev-settle.service
+After=local-fs.target systemd-udev-settle.service
+Before=NetworkManager.service lightdm.service
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/sbin/farstation-hostname
+RemainAfterExit=yes
+
+[Install]
+WantedBy=multi-user.target

@@ -1,0 +1,55 @@
+#!/usr/bin/python3
+"""Set only the system timezone and preserve the selection across firmware updates."""
+import os
+from pathlib import Path
+import subprocess
+import sys
+import tempfile
+from zoneinfo import available_timezones
+
+STATE = Path('/var/lib/farstation/timezone')
+DEFAULT = Path('/etc/farstation-default-timezone')
+
+
+def validate_timezone(zone):
+    if zone not in available_timezones():
+        raise ValueError('Unknown time zone: ' + zone)
+    return zone
+
+
+def apply_timezone(zone, state=STATE):
+    validate_timezone(zone)
+    subprocess.run(['/usr/bin/timedatectl', 'set-timezone', zone], check=True, timeout=20)
+    state.parent.mkdir(mode=0o755, parents=True, exist_ok=True)
+    temporary = None
+    try:
+        with tempfile.NamedTemporaryFile(mode='w', dir=state.parent, delete=False) as output:
+            temporary = Path(output.name)
+            output.write(zone + '\n')
+            output.flush()
+            os.fsync(output.fileno())
+        temporary.replace(state)
+        descriptor = os.open(state.parent, os.O_RDONLY | os.O_DIRECTORY)
+        try:
+            os.fsync(descriptor)
+        finally:
+            os.close(descriptor)
+    finally:
+        if temporary is not None:
+            temporary.unlink(missing_ok=True)
+
+
+def main():
+    if os.geteuid() != 0 or len(sys.argv) != 2:
+        sys.exit('Usage: pkexec farstation-set-timezone IANA_ZONE')
+    zone = sys.argv[1]
+    if zone == '--restore':
+        zone = (STATE if STATE.exists() else DEFAULT).read_text().strip()
+    apply_timezone(zone)
+
+
+if __name__ == '__main__':
+    try:
+        main()
+    except (ValueError, OSError, subprocess.SubprocessError) as error:
+        sys.exit(str(error))

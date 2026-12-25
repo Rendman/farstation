@@ -1,0 +1,434 @@
+#!/usr/bin/env python3
+"""Build FarStation firmware: the installer stick image and the update image (the bare firmware slot)."""
+import argparse
+import fcntl
+import hashlib
+import json
+import os
+from pathlib import Path
+import platform
+import re
+import shutil
+import stat
+import subprocess
+import sys
+import tempfile
+import time
+
+from build_dependencies import install_dependencies, read_assignments
+from compile_translations import write_catalog
+from development import credentials, stage
+import farpoint
+import version
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'config/rootfs/usr/local/lib/farstation'))
+import bootstate  # noqa: E402
+
+PROJECT = Path(__file__).resolve().parents[1]
+
+
+def run(*args, **kwargs):
+    return subprocess.run([str(arg) for arg in args], check=True, **kwargs)
+
+
+def output(*args):
+    return run(*args, capture_output=True, text=True).stdout.strip()
+
+
+def digest(path):
+    with Path(path).open('rb') as source:
+        return hashlib.file_digest(source, 'sha256').hexdigest()
+
+
+def download(url, path, expected):
+    partial = path.with_name(path.name + '.part')
+    run('curl', '--fail', '--location', '--retry', '3', '--proto', '=https', '--proto-redir', '=https', url, '-o', partial)
+    if expected and digest(partial) != expected.lower():
+        raise ValueError('Download checksum mismatch: ' + str(path))
+    partial.replace(path)
+
+
+class Workspace:
+    def __init__(self):
+        self.path = Path(tempfile.mkdtemp(prefix='job.', dir=PROJECT / '.build'))
+        self.root = self.path / 'root'
+        self.mounts = []
+        self.loop = None
+
+    def mount(self, *args):
+        run('mount', *args)
+        self.mounts.append(str(args[-1]))
+
+    def unmount(self):
+        while self.mounts:
+            run('umount', '-R', self.mounts[-1])
+            self.mounts.pop()
+
+    def cleanup(self):
+        if self.root.is_dir() and self.mounts:
+            subprocess.run(['python3', str(PROJECT / 'scripts/stop-chroot-processes.py'), str(self.root)])
+        for mount in reversed(self.mounts):
+            if subprocess.run(['mountpoint', '-q', mount]).returncode == 0:
+                subprocess.run(['umount', '-R', mount])
+        if self.loop:
+            subprocess.run(['losetup', '-d', self.loop])
+        print(f'Build workspace retained at {self.path}', flush=True)
+
+
+# Character devices the chroot needs (name, major, minor, mode).
+DEV_NODES = [('null', 1, 3, 0o666), ('zero', 1, 5, 0o666), ('full', 1, 7, 0o666), ('random', 1, 8, 0o666),
+             ('urandom', 1, 9, 0o666), ('tty', 5, 0, 0o666)]
+
+
+def private_dev(work, dev):
+    """A /dev of the chroot's own: fresh device nodes on a tmpfs, never the build host's /dev. With the host's
+    /dev bound in, Debian's package scripts (systemd-tmpfiles' static nodes) re-owned the host's /dev/kvm,
+    /dev/vhost-*, /dev/snd/seq and /dev/loop-control with Debian's group numbers (on an Arch host, kvm became
+    input, 0660), and QEMU lost KVM until the next reboot."""
+    work.mount('-t', 'tmpfs', '-o', 'mode=0755,nosuid', 'farstation-dev', dev)
+    for name, major, minor, mode in DEV_NODES:
+        os.mknod(dev / name, stat.S_IFCHR | mode, os.makedev(major, minor))
+        os.chmod(dev / name, mode)
+    for name, target in [('fd', '/proc/self/fd'), ('stdin', '/proc/self/fd/0'), ('stdout', '/proc/self/fd/1'),
+                         ('stderr', '/proc/self/fd/2'), ('ptmx', 'pts/ptmx')]:
+        (dev / name).symlink_to(target)
+    (dev / 'pts').mkdir()
+    work.mount('-t', 'devpts', '-o', 'newinstance,ptmxmode=0666,mode=0620', 'devpts', dev / 'pts')
+    (dev / 'shm').mkdir()
+    work.mount('-t', 'tmpfs', '-o', 'mode=1777,nosuid,nodev', 'shm', dev / 'shm')
+
+
+# The boot menu's fonts (config/boot-theme/theme.txt names them; boot-theme/load.cfg loads them): DejaVu Sans,
+# made with the image's own grub-mkfont, limited to Latin, dashes, arrows and box drawing to keep them small.
+# (name, file, size, grub-mkfont options)
+BOOT_FONTS = [('dejavu_16', 'DejaVuSans.ttf', 16, ()), ('dejavu_24', 'DejaVuSans.ttf', 24, ()),
+              ('dejavu_bold_24', 'DejaVuSans-Bold.ttf', 24, ()), ('dejavu_bold_32', 'DejaVuSans-Bold.ttf', 32, ()),
+              # GRUB's text terminal (80 columns fit 720 px). Its computed cell clips underscores (each row
+              # repaints the wallpaper over the one above): a taller ascent and descent make room.
+              ('dejavu_mono_14', 'DejaVuSansMono.ttf', 14, ('-c', '14', '-d', '6'))]
+BOOT_FONT_RANGE = '0x20-0x7e,0xa0-0x17f,0x2010-0x2027,0x2190-0x2193,0x2500-0x257f'
+BOOT_HEADING = 'text = "Starting FarStation"'
+
+
+def persisted_paths(conf):
+    """The directories persistence.conf keeps across reboots (live-boot custom mounts)."""
+    return [line.split()[0] for line in Path(conf).read_text().splitlines()
+            if line.strip() and not line.lstrip().startswith('#')]
+
+
+def tidy_tree(root, names, persisted):
+    """Empties build leftovers under root's names (tmp, apt lists, logs). A persisted directory stays (only its
+    contents go), and every persisted directory must exist in the image: live-boot mounts each as an overlay on
+    the squashfs's own directory and panics at boot ("overlay needs at least one lower filesystem") without one.
+    A missing /var/log/farpoint did that to FarStation 0.1.30 on every boot after the first."""
+    keep = {root / p.lstrip('/') for p in persisted}
+    for name in names:
+        for item in (root / name).iterdir():
+            if item in keep:
+                tidy_tree(root, [item.relative_to(root)], [])
+            elif item.is_dir() and not item.is_symlink():
+                shutil.rmtree(item)
+            else:
+                item.unlink()
+    missing = [p for p in persisted if not (root / p.lstrip('/')).is_dir() or (root / p.lstrip('/')).is_symlink()]
+    if missing:
+        raise RuntimeError('persistence.conf paths missing from the image (live-boot would panic): ' + ', '.join(missing))
+
+
+def slot_version_cfg(version):
+    """The slot's farstation.cfg, which the boot menu sources for its labels."""
+    if not re.fullmatch(r'[0-9A-Za-z.+~-]+', version):
+        raise ValueError('version unfit for the boot menu: ' + version)
+    # slot_confirms: this firmware clears its boots once the desktop is up (farstation-bootstate.service), so
+    # the boot menu counts them (config/grub.cfg).
+    return f'set slot_version="{version}"\nset slot_confirms=1\n'
+
+
+def boot_fonts(root):
+    (root / 'tmp/boot-fonts').mkdir()
+    for name, ttf, size, options in BOOT_FONTS:
+        run('chroot', root, 'grub-mkfont', '-r', BOOT_FONT_RANGE, '-s', size, *options, '-o', f'/tmp/boot-fonts/{name}.pf2',
+            f'/usr/share/fonts/truetype/dejavu/{ttf}')
+
+
+def boot_theme(root, target, heading):
+    """The themed boot menu in an EFI partition's farstation/theme, under its own heading."""
+    shutil.copytree(PROJECT / 'config/boot-theme', target)
+    theme = (target / 'theme.txt').read_text()
+    if BOOT_HEADING not in theme:
+        raise ValueError('boot theme heading not found')
+    (target / 'theme.txt').write_text(theme.replace(BOOT_HEADING, f'text = "{heading}"'))
+    for name, *_ in BOOT_FONTS:
+        shutil.copyfile(root / f'tmp/boot-fonts/{name}.pf2', target / f'{name}.pf2')
+
+
+def build(work, config, development=None, disk_image=False):
+    root, path = work.root, work.path
+    suite, mirror = config['SUITE'], config['MIRROR']
+    if development and suite != 'trixie':
+        raise ValueError('Farpoint development runtimes require Debian 13 (trixie)')
+    disk, esp, slot = (int(config[key]) for key in ('DISK_MIB', 'ESP_MIB', 'SLOT_MIB'))
+    if slot != 2048 or disk * 1048576 >= 6000000000:
+        raise ValueError('Firmware requires 2048 MiB slots and a disk image below 6 GB')
+    download(config['HORIZON_URL'], PROJECT / 'downloads/horizon.deb', config['HORIZON_SHA256'])
+    download(config['DOD_URL'], PROJECT / 'downloads/dod.zip', config['DOD_SHA256'])
+    bootstrap = Path(os.environ.get('DEBOOTSTRAP_DIR', '/usr/share/debootstrap'))
+    if not (bootstrap / 'functions').is_file():
+        raise RuntimeError('Missing debootstrap resources: ' + str(bootstrap))
+    shutil.copytree(bootstrap, path / 'debootstrap', symlinks=True)
+    (path / 'debootstrap/arch').write_text('amd64\n')
+    run('debootstrap', '--arch=amd64', '--variant=minbase', '--components=main,contrib,non-free,non-free-firmware',
+        suite, root, mirror, env={**os.environ, 'DEBOOTSTRAP_DIR': str(path / 'debootstrap')})
+    (root / 'etc/apt/sources.list').write_text(
+        f'deb {mirror} {suite} main contrib non-free non-free-firmware\n'
+        f'deb {mirror} {suite}-updates main contrib non-free non-free-firmware\n'
+        f'deb https://security.debian.org/debian-security {suite}-security main contrib non-free non-free-firmware\n')
+    policy = root / 'usr/sbin/policy-rc.d'
+    policy.write_text('#!/bin/sh\nexit 101\n')
+    policy.chmod(0o755)
+    work.mount('-t', 'proc', 'proc', root / 'proc')
+    private_dev(work, root / 'dev')
+    work.mount('-t', 'sysfs', 'sysfs', root / 'sys')
+    shutil.copyfile('/etc/resolv.conf', root / 'etc/resolv.conf')
+    shutil.copyfile(PROJECT / 'downloads/horizon.deb', root / 'tmp/horizon.deb')
+    packages = [line.strip() for line in (PROJECT / 'config/packages.txt').read_text().splitlines()
+                if line.strip() and not line.lstrip().startswith('#')]
+    # Farpoint (both images): its bundle, checked, and its runtime packages.
+    bundle = farpoint.extract(farpoint.bundle_path(config, PROJECT), path / 'farpoint')
+    print(f'Farpoint {bundle["version"]}', flush=True)
+    packages += bundle['packages']
+    if development:
+        packages += [line.strip() for line in (PROJECT / 'config/development/packages.txt').read_text().splitlines()
+                     if line.strip() and not line.lstrip().startswith('#')]
+    apt_env = {**os.environ, 'DEBIAN_FRONTEND': 'noninteractive'}
+    run('chroot', root, 'apt-get', 'update')
+    # Configure libsecret before running the vendor post-install script.
+    run('chroot', root, 'apt-get', 'install', '-y', '--no-install-recommends', *packages, env=apt_env)
+    run('chroot', root, '/sbin/ldconfig')
+    run('chroot', root, 'apt-get', 'install', '-y', '--no-install-recommends', '/tmp/horizon.deb', env=apt_env)
+    run('cp', '-a', '--no-preserve=ownership', str(PROJECT / 'config/rootfs') + '/.', root)
+    # This firmware's version: /etc/farstation-release (About FarStation) and the wallpaper's corner.
+    release = version.info(PROJECT, bool(development))
+    version.write_release(root, release)
+    version.stamp_wallpaper(root, release)
+    print(f'FarStation {release["version"]} ({release["commit"]})', flush=True)
+    # The list devices installed earlier gain at boot (farstation-persistence).
+    (root / 'usr/local/share/farstation').mkdir(parents=True, exist_ok=True)
+    shutil.copyfile(PROJECT / 'config/persistence.conf', root / 'usr/local/share/farstation/persistence.conf')
+    # MATE supports suppressing username labels through its translation context.
+    write_catalog(json.loads((PROJECT / 'config/panel-labels.json').read_text()),
+                  root / 'usr/share/locale/en/LC_MESSAGES/mate-panel.mo')
+    shutil.copyfile(PROJECT / 'scripts/import-certificates.py', root / 'tmp/import-certificates.py')
+    shutil.copyfile(PROJECT / 'downloads/dod.zip', root / 'tmp/dod.zip')
+    run('chroot', root, 'python3', '/tmp/import-certificates.py', '/tmp/dod.zip', '/usr/local/share/ca-certificates/dod')
+    run('chroot', root, 'update-ca-certificates')
+    run('chroot', root, 'python3', '/tmp/configure-image', env={**os.environ, 'DEFAULT_TIMEZONE': config['DEFAULT_TIMEZONE']})
+    if development:
+        run('cp', '-a', '--no-preserve=ownership', str(PROJECT / 'config/development/rootfs') + '/.', root)
+        stage(root, development)
+        run('chroot', root, 'python3', '/tmp/configure-development')
+    # After the accounts exist: the desktop user (and the development SSH user) join group farpoint.
+    farpoint.install(root, bundle, ['farstation'] + (['farpoint-dev'] if development else []))
+    run('python3', PROJECT / 'scripts/stop-chroot-processes.py', root)
+    live = path / 'slot/live'
+    live.mkdir(parents=True)
+    for pattern, target in [('vmlinuz-*', 'vmlinuz'), ('initrd.img-*', 'initrd.img')]:
+        candidates = list((root / 'boot').glob(pattern))
+        if not candidates:
+            raise RuntimeError('Missing boot files: ' + pattern)
+        # Retain Debian version sorting when multiple kernels are installed.
+        names = run('sort', '-V', input='\n'.join(str(p) for p in candidates), text=True, capture_output=True).stdout.splitlines()
+        shutil.copyfile(names[-1], live / target)
+    # The slot's version, for the boot menu's labels (grub.cfg reads it from each slot).
+    (path / 'slot/farstation.cfg').write_text(slot_version_cfg(release['version']))
+    boot_fonts(root)
+    efi = path / 'efi/EFI'
+    (efi / 'BOOT').mkdir(parents=True)
+    (efi / 'farstation').mkdir()
+    boot_theme(root, efi / 'farstation/theme', 'Starting FarStation')
+    shutil.copyfile(PROJECT / 'config/grub-embedded.cfg', root / 'tmp/grub-embedded.cfg')
+    run('chroot', root, 'grub-mkstandalone', '-O', 'x86_64-efi',
+        '--modules=part_gpt fat ext2 normal linux search search_label search_fs_uuid configfile loadenv test',
+        '-o', '/tmp/BOOTX64.EFI', 'boot/grub/grub.cfg=/tmp/grub-embedded.cfg')
+    shutil.copyfile(root / 'tmp/BOOTX64.EFI', efi / 'BOOT/BOOTX64.EFI')
+    shutil.copyfile(PROJECT / 'config/grub.cfg', efi / 'farstation/grub.cfg')
+    (efi / 'farstation/active.cfg').write_text('set default=slot-a\n')
+    # The boot counter (config/grub.cfg): a 1024-byte GRUB environment block that GRUB and
+    # farstation-bootstate only ever overwrite in place.
+    (efi / 'farstation/bootstate').write_bytes(bootstate.env_block({}))
+    # Each slot carries the EFI files, so the installer stick (whose payload is a slot) can set up a disk.
+    shutil.copytree(path / 'efi', path / 'slot/efi')
+    # The installer stick's own loader: the same GRUB, finding the stick's EFI partition instead.
+    installer_efi = path / 'installer-efi/EFI'
+    (installer_efi / 'BOOT').mkdir(parents=True)
+    (installer_efi / 'farstation').mkdir()
+    boot_theme(root, installer_efi / 'farstation/theme', 'Install FarStation')
+    shutil.copyfile(PROJECT / 'config/grub-installer-embedded.cfg', root / 'tmp/grub-installer-embedded.cfg')
+    run('chroot', root, 'grub-mkstandalone', '-O', 'x86_64-efi',
+        '--modules=part_gpt fat ext2 normal linux search search_label search_fs_uuid configfile loadenv test',
+        '-o', '/tmp/BOOTX64-installer.EFI', 'boot/grub/grub.cfg=/tmp/grub-installer-embedded.cfg')
+    shutil.copyfile(root / 'tmp/BOOTX64-installer.EFI', installer_efi / 'BOOT/BOOTX64.EFI')
+    shutil.copyfile(PROJECT / 'config/grub-installer.cfg', installer_efi / 'farstation/grub.cfg')
+    run('chroot', root, 'apt-get', 'clean')
+    tidy_tree(root, ['tmp', 'var/lib/apt/lists', 'var/cache/apt/archives', 'var/log'],
+              persisted_paths(PROJECT / 'config/persistence.conf'))
+    policy.unlink()
+    (root / 'etc/machine-id').write_text('')
+    dbus_id = root / 'var/lib/dbus/machine-id'
+    dbus_id.unlink(missing_ok=True)
+    dbus_id.symlink_to('/etc/machine-id')
+    work.unmount()
+    for cache in root.rglob('__pycache__'):
+        shutil.rmtree(cache)
+    run('mksquashfs', root, live / 'filesystem.squashfs', '-noappend', '-comp', 'zstd')
+    run('du', '-sh', live)
+    if int(output('du', '-sb', path / 'slot').split()[0]) >= (slot - 128) * 1048576:
+        raise RuntimeError('Firmware exceeds slot capacity')
+    # The firmware slot itself: Firmware Update's file (farstation-update.img), and what the installer stick
+    # and the full disk image carry.
+    payload = path / 'slot.img'
+    run('truncate', '-s', f'{slot}M', payload)
+    run('mkfs.ext4', '-F', '-L', 'FAR_SLOT', '-m', '0', '-d', path / 'slot', payload)
+    installer = build_installer(work, path, payload, slot)
+    prefix = 'farstation-dev' if development else 'farstation'
+    outputs = [(installer, f'{prefix}-installer.img'), (payload, f'{prefix}-update.img')]
+    if disk_image:
+        outputs.append((build_disk_image(work, path, payload, disk, esp, slot), f'{prefix}.img'))
+    else:
+        (PROJECT / 'dist' / f'{prefix}.img').unlink(missing_ok=True)   # no stale full image of an older build
+    for obsolete in (f'{prefix}-slot.img', f'{prefix}-slot.img.sha256', f'{prefix}.img.sha256'):
+        (PROJECT / 'dist' / obsolete).unlink(missing_ok=True)
+    sums = []
+    for source, target in outputs:
+        sums.append(digest(source) + '  ' + target + '\n')
+        source.replace(PROJECT / 'dist' / target)
+    (PROJECT / 'dist' / ('farstation-dev.sha256' if development else 'SHA256SUMS')).write_text(''.join(sums))
+    print('Built ' + ', '.join(str(PROJECT / 'dist' / target) for _, target in outputs), flush=True)
+
+
+def build_disk_image(work, path, payload, disk, esp, slot):
+    """farstation.img (--disk-image): a complete installed disk, EFI, both slots and empty persistence, for
+    QEMU (./run) or writing straight onto a device's disk."""
+    image = path / 'farstation.img'
+    run('truncate', '-s', f'{disk}M', image)
+    run('parted', '-s', image, 'mklabel', 'gpt')
+    for name, kind, start, end in [('FAR_EFI', 'fat32', 1, esp + 1),
+                                  ('FAR_A', 'ext4', esp + 1, esp + slot + 1),
+                                  ('FAR_B', 'ext4', esp + slot + 1, esp + 2 * slot + 1),
+                                  ('persistence', 'ext4', esp + 2 * slot + 1, None)]:
+        run('parted', '-s', image, 'mkpart', name, kind, f'{start}MiB', f'{end}MiB' if end else '100%')
+    run('parted', '-s', image, 'set', '1', 'esp', 'on')
+    work.loop = output('losetup', '--find', '--show', '--partscan', image)
+    for _ in range(50):
+        if Path(work.loop + 'p4').exists():
+            break
+        time.sleep(0.1)
+    else:
+        raise RuntimeError('Loop partitions did not appear')
+    run('mkfs.vfat', '-F', '32', '-n', 'FAR_EFI', work.loop + 'p1')
+    for number, label in [(2, 'FAR_A'), (3, 'FAR_B')]:
+        device = work.loop + f'p{number}'
+        run('dd', f'if={payload}', f'of={device}', 'bs=16M', 'conv=fsync', 'status=progress')
+        run('e2label', device, label)
+        run('tune2fs', '-U', 'random', device)
+    (path / 'persistence').mkdir()
+    shutil.copyfile(PROJECT / 'config/persistence.conf', path / 'persistence/persistence.conf')
+    run('mkfs.ext4', '-F', '-L', 'persistence', '-m', '0', '-d', path / 'persistence', work.loop + 'p4')
+    (path / 'esp').mkdir()
+    work.mount(work.loop + 'p1', path / 'esp')
+    run('cp', '-r', str(path / 'efi') + '/.', path / 'esp')
+    run('sync')
+    work.unmount()
+    run('losetup', '-d', work.loop)
+    work.loop = None
+    if image.stat().st_size >= 6000000000:
+        raise RuntimeError('Image exceeds 6 GB')
+    return image
+
+
+INSTALLER_ESP_MIB = 64
+
+
+def installer_layout(slot):
+    """The installer stick: a small EFI partition and FAR_INSTALL, the slot payload itself (MiB, 1 MiB
+    alignment, 1 MiB left at the end for the backup GPT)."""
+    esp_end = 1 + INSTALLER_ESP_MIB
+    return [('FARINST_EFI', 'fat32', 1, esp_end), ('FAR_INSTALL', 'ext4', esp_end, esp_end + slot)], esp_end + slot + 1
+
+
+def build_installer(work, path, payload, slot):
+    """farstation-installer.img: boots this firmware from a USB stick without persistence and opens
+    Install FarStation (farstation-install copies the stick's slot onto a disk). Written to any stick with
+    a raw-image writer."""
+    image = path / 'farstation-installer.img'
+    partitions, disk = installer_layout(slot)
+    run('truncate', '-s', f'{disk}M', image)
+    run('parted', '-s', image, 'mklabel', 'gpt')
+    for name, kind, start, end in partitions:
+        run('parted', '-s', image, 'mkpart', name, kind, f'{start}MiB', f'{end}MiB')
+    run('parted', '-s', image, 'set', '1', 'esp', 'on')
+    work.loop = output('losetup', '--find', '--show', '--partscan', image)
+    for _ in range(50):
+        if Path(work.loop + 'p2').exists():
+            break
+        time.sleep(0.1)
+    else:
+        raise RuntimeError('Loop partitions did not appear')
+    run('mkfs.vfat', '-F', '32', '-n', 'FARINST_EFI', work.loop + 'p1')
+    run('dd', f'if={payload}', f'of={work.loop}p2', 'bs=16M', 'conv=fsync', 'status=progress')
+    run('e2label', work.loop + 'p2', 'FAR_INSTALL')
+    run('tune2fs', '-U', 'random', work.loop + 'p2')
+    (path / 'installer-esp').mkdir()
+    work.mount(work.loop + 'p1', path / 'installer-esp')
+    run('cp', '-r', str(path / 'installer-efi') + '/.', path / 'installer-esp')
+    run('sync')
+    work.unmount()
+    run('losetup', '-d', work.loop)
+    work.loop = None
+    return image
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('--development', action='store_true', help='Build separate Farpoint development firmware')
+    parser.add_argument('--disk-image', action='store_true',
+                        help='Also write the full disk image (farstation.img), for ./run and direct disk writes')
+    parser.add_argument('--authorized-key', metavar='FILE', help='Public key for key-only development SSH')
+    parser.add_argument('--password-hash', metavar='FILE', help='SHA-512 crypt hash for password development SSH')
+    parser.add_argument('--password-prompt', action='store_true', help='Prompt locally for development SSH password')
+    parser.add_argument('--farstation-password-hash', metavar='FILE',
+                        help='SHA-512 crypt hash: password and password SSH for the farstation desktop account '
+                             '(development password mode only)')
+    args = parser.parse_args()
+    if os.geteuid() != 0:
+        raise RuntimeError('Run with sudo: ./build requires chroot, mounts, and loop devices.')
+    development = credentials(args)
+    if platform.machine() != 'x86_64':
+        raise RuntimeError('FarStation requires an x86_64 build host.')
+    os.environ['PATH'] = '/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin:' + os.environ.get('PATH', '')
+    config = read_assignments(PROJECT / 'config/build.conf')
+    local = PROJECT / 'config/build.local.conf'   # this machine's own settings, not committed
+    if local.exists():
+        config.update({key: value for key, value in read_assignments(local).items() if key in config})
+    config = {key: os.environ.get(key, value) for key, value in config.items()}
+    install_dependencies()
+    for name in ('.build', 'dist', 'downloads'):
+        (PROJECT / name).mkdir(exist_ok=True)
+    with (PROJECT / '.build/build.lock').open('w') as lock:
+        try:
+            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            raise RuntimeError('Another build is running.') from None
+        work = Workspace()
+        try:
+            build(work, config, development, args.disk_image)
+        finally:
+            work.cleanup()
+
+
+if __name__ == '__main__':
+    try:
+        main()
+    except (OSError, ValueError, RuntimeError, subprocess.CalledProcessError) as error:
+        sys.exit(str(error))
+    except KeyboardInterrupt:
+        sys.exit('Build cancelled.')

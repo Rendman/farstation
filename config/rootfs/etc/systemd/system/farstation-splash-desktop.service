@@ -1,0 +1,15 @@
+# Boot splash: lights the "desktop" icon (usr/share/plymouth/themes/farstation). Does nothing without a splash.
+[Unit]
+Description=Boot splash: starting the desktop
+ConditionKernelCommandLine=splash
+After=farstation-splash-network.service farstation-splash-sound.service systemd-user-sessions.service
+Before=lightdm.service plymouth-quit.service
+
+[Service]
+Type=oneshot
+ExecStart=-/usr/bin/plymouth update --status=desktop
+# A moment to see the whole row lit before LightDM takes over the screen.
+ExecStart=-/usr/bin/sleep 0.4
+
+[Install]
+WantedBy=graphical.target

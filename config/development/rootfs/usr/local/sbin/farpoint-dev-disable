@@ -1,0 +1,11 @@
+#!/usr/bin/python3
+"""Disable development SSH persistently, including after firmware updates."""
+from pathlib import Path
+import os
+import subprocess
+
+if os.geteuid() != 0:
+    raise SystemExit('Run sudo farpoint-dev-disable')
+subprocess.run(['mountpoint', '-q', '/var/lib/farstation'], check=True)
+Path('/var/lib/farstation/development-disabled').touch(mode=0o600)
+subprocess.run(['systemctl', 'stop', 'farpoint-dev-sshd.service'], check=True)

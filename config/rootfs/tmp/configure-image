@@ -1,0 +1,87 @@
+#!/usr/bin/python3
+"""Configure the newly installed appliance; executed inside the build chroot."""
+from pathlib import Path
+import os
+import subprocess
+from zoneinfo import available_timezones
+
+
+def run(*args, **kwargs):
+    return subprocess.run(args, check=True, **kwargs)
+
+
+def write(path, content):
+    target = Path(path)
+    target.parent.mkdir(parents=True, exist_ok=True)
+    target.write_text(content)
+
+
+def main():
+    zone = os.environ['DEFAULT_TIMEZONE']
+    if zone not in available_timezones():
+        raise ValueError('Invalid DEFAULT_TIMEZONE: ' + zone)
+    write('/etc/hostname', 'farstation\n')
+    write('/etc/hosts', '127.0.0.1 localhost\n127.0.1.1 farstation\n')
+    write('/etc/locale.gen', 'en_US.UTF-8 UTF-8\n')
+    run('locale-gen')
+    write('/etc/default/locale', 'LANG=en_US.UTF-8\n')
+    Path('/etc/localtime').unlink(missing_ok=True)
+    Path('/etc/localtime').symlink_to('/usr/share/zoneinfo/' + zone)
+    for path in ('/etc/timezone', '/etc/farstation-default-timezone'):
+        write(path, zone + '\n')
+    Path('/var/lib/farstation').mkdir(parents=True, exist_ok=True)
+    run('useradd', '-m', '-s', '/bin/bash', 'farstation')
+    run('passwd', '-l', 'farstation')
+    run('usermod', '-aG', 'audio,video,netdev', 'farstation')
+    files = run('dpkg', '-L', 'opensc-pkcs11', capture_output=True, text=True).stdout.splitlines()
+    module = next(path for path in files if path.endswith('/opensc-pkcs11.so'))
+    link = Path('/usr/lib/omnissa/horizon/pkcs11/libopenscpkcs11.so')
+    link.parent.mkdir(parents=True, exist_ok=True)
+    link.symlink_to(module)
+    for path in ('/etc/NetworkManager/system-connections', '/var/lib/NetworkManager'):
+        Path(path).mkdir(parents=True, exist_ok=True)
+    Path('/etc/NetworkManager/system-connections').chmod(0o700)
+    # The boot splash's stage reports (usr/share/plymouth/themes/farstation).
+    SPLASH_UNITS = [f'farstation-splash-{stage}.service' for stage in ('storage', 'devices', 'network', 'sound', 'desktop')]
+    run('systemctl', 'enable', 'NetworkManager', 'lightdm', 'pcscd.socket', 'farstation-health.service',
+        'farstation-timezone.service', 'farstation-hostname.service', 'systemd-timesyncd.service', 'horizon-USBArbitrator.service',
+        'farstation-persistence.service', 'farstation-bootstate.service', 'bluetooth.service', *SPLASH_UNITS)
+    subprocess.run(['systemctl', 'disable', 'systemd-networkd.service'], stderr=subprocess.DEVNULL)
+    run('systemctl', 'set-default', 'graphical.target')
+    run('dconf', 'update')
+    # The panel inserts About MATE directly, ignoring Hidden=true.
+    Path('/usr/share/applications/mate-about.desktop').unlink(missing_ok=True)
+    launcher = Path('/usr/share/applications/horizon-client.desktop').read_text().splitlines()
+    launcher = [line for line in launcher if not line.startswith(('Categories=', 'NoDisplay=', 'Hidden='))]
+    write('/usr/share/applications/farstation-horizon.desktop', '\n'.join(launcher) + '\nCategories=FarStationHorizon;\n')
+    icons = {'mate-keyboard.desktop': 'keyboard', 'mate-settings-mouse.desktop': 'mouse',
+             'mate-volume-control.desktop': 'sound', 'mate-at-properties.desktop': 'accessibility',
+             'nm-connection-editor.desktop': 'network', 'farstation-horizon.desktop': 'horizon'}
+    for desktop, icon in icons.items():
+        path = Path('/usr/share/applications') / desktop
+        lines = [line for line in path.read_text().splitlines() if not line.startswith('Icon=')]
+        lines.insert(lines.index('[Desktop Entry]') + 1, f'Icon=/usr/share/icons/FarStation/scalable/apps/{icon}.svg')
+        path.write_text('\n'.join(lines) + '\n')
+    for name in ('sbin/farstation-hostname', 'sbin/farstation-health', 'sbin/farstation-update', 'sbin/farstation-set-timezone',
+                 'sbin/farstation-persistence', 'sbin/farstation-install', 'bin/farstation-installer',
+                 'bin/farstation-timezone', 'bin/farstation-status', 'bin/farstation-firmware-update',
+                 'bin/farstation-cac-diagnostics', 'bin/farstation-menu', 'bin/farstation-about'):
+        Path('/usr/local', name).chmod(0o755)
+    write('/etc/initramfs-tools/conf.d/farstation', 'MODULES=most\n')
+    run('update-initramfs', '-u', '-k', 'all')
+    if not link.is_file():
+        raise RuntimeError('Missing OpenSC module')
+    binaries = ('bin/horizon-client', 'client/horizon-protocol', 'usb/horizon-eucusbarbitrator', 'usb/libhorizon-usbd.so')
+    for name in binaries:
+        binary = '/usr/lib/omnissa/horizon/' + name
+        if not Path(binary).is_file():
+            raise RuntimeError('Missing Horizon component: ' + binary)
+        report = run('ldd', binary, capture_output=True, text=True,
+                     env={**os.environ, 'LD_LIBRARY_PATH': '/usr/lib/omnissa:/usr/lib/omnissa/gcc'}).stdout
+        if 'not found' in report:
+            raise RuntimeError(f'Unresolved dependencies for {binary}:\n{report}')
+    write('/etc/farstation-packages.txt', run('dpkg-query', '-W', capture_output=True, text=True).stdout)
+
+
+if __name__ == '__main__':
+    main()

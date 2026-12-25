@@ -1,0 +1,87 @@
+#!/usr/bin/python3
+"""About FarStation (System menu): this firmware, its slot, network name and the software it carries."""
+import json
+import os
+from pathlib import Path
+import socket
+import subprocess
+import sys
+import time
+sys.path.insert(0, '/usr/local/lib/farstation')
+import aboutbox  # noqa: E402
+from aboutbox import Gtk  # noqa: E402
+
+
+def read(path, default='unknown'):
+    try:
+        return Path(path).read_text().strip() or default
+    except OSError:
+        return default
+
+
+def slot():
+    for arg in read('/proc/cmdline', '').split():
+        if arg.startswith('farstation.slot='):
+            return arg.split('=', 1)[1]
+    return 'unknown'
+
+
+def address():
+    try:
+        out = subprocess.run(['ip', '-4', '-o', 'addr', 'show', 'scope', 'global'], capture_output=True,
+                             text=True, timeout=3).stdout.split()
+        return next((w.split('/')[0] for i, w in enumerate(out) if out[i - 1] == 'inet'), 'not connected')
+    except (OSError, subprocess.SubprocessError):
+        return 'unknown'
+
+
+def package_version(name):
+    try:
+        out = subprocess.run(['dpkg-query', '-W', '-f=${Version}', name], capture_output=True, text=True, timeout=5)
+        return out.stdout.strip() if out.returncode == 0 and out.stdout.strip() else None
+    except (OSError, subprocess.SubprocessError):
+        return None
+
+
+def release():
+    """/etc/farstation-release (written by the image build): VERSION, COMMIT, BUILT, VARIANT."""
+    values = {}
+    for line in read('/etc/farstation-release', '').splitlines():
+        key, _, value = line.partition('=')
+        values[key.strip()] = value.strip()
+    return values
+
+
+def farpoint_version():
+    try:
+        with open('/usr/local/lib/farpoint/farpoint-bundle.json') as f:
+            return json.load(f).get('version', 'unknown')
+    except (OSError, ValueError):
+        return 'not installed' if not os.path.exists('/usr/local/bin/farpoint-client') else 'installed'
+
+
+def main():
+    debian = read('/etc/debian_version')
+    rel = release()
+    built = rel.get('BUILT', '')
+    built = time.strftime('%Y-%m-%d', time.localtime(int(built))) if built.isdigit() else 'unknown'
+    build = '%s, %s' % (rel.get('COMMIT', 'unknown'), built) + (' (development)' if rel.get('VARIANT') == 'development' else '')
+    details = [('Version', rel.get('VERSION', 'unknown')), ('Build', build), ('Firmware slot', slot()),
+               ('Host name', socket.gethostname()), ('IP address', address()),
+               ('Debian', debian), ('Kernel', os.uname().release), ('Farpoint', farpoint_version())]
+    horizon = package_version('omnissa-horizon-client') or package_version('omnissa-horizon')
+    components = [('Debian GNU/Linux', debian + ' (trixie)'),
+                  ('MATE desktop', package_version('mate-desktop-environment-core') or package_version('mate-panel') or 'installed'),
+                  ('Omnissa Horizon', horizon or '2606'),
+                  ('FarStation', rel.get('VERSION', 'unknown')),
+                  ('Farpoint', farpoint_version()),
+                  ('DoD PKI', 'root certificates and CAC support')]
+    win = aboutbox.show(None, 'FarStation', 'Thin-client firmware', details, components,
+                       icon='/usr/share/icons/FarStation/farstation-mark.png',   # the wallpaper logo's icon
+                       note='A thin client for Omnissa Horizon desktops and Farpoint workstations.')
+    win.connect('destroy', Gtk.main_quit)
+    Gtk.main()
+
+
+if __name__ == '__main__':
+    main()

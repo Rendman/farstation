@@ -1,0 +1,84 @@
+@import url("resource:///org/gtk/libgtk/theme/Adwaita/gtk-contained.css");
+
+/* Keep GTK's accessibility states and widget behavior; replace the surface styling. */
+@define-color theme_bg_color #e8e5dd;
+@define-color theme_fg_color #28252a;
+@define-color theme_base_color #f5f3ee;
+@define-color theme_text_color #28252a;
+@define-color theme_selected_bg_color #A47DAB;
+@define-color theme_selected_fg_color #ffffff;
+
+window, dialog, .background { background-color: @theme_bg_color; color: @theme_fg_color; }
+button, entry, combobox, headerbar, toolbar, menu, menuitem, notebook > header, .titlebar {
+  border-radius: 0;
+}
+button, headerbar button {
+  background-image: none;
+  background-color: #d5d1c8;
+  color: @theme_fg_color;
+  border: 1px solid;
+  border-color: #faf8f2 #79736c #79736c #faf8f2;
+  box-shadow: none;
+  text-shadow: none;
+  min-height: 24px;
+}
+button:hover { background-color: #e3dfd7; }
+button:active, button:checked {
+  background-color: #c5c0b7;
+  border-color: #79736c #faf8f2 #faf8f2 #79736c;
+}
+button:disabled { color: #89857e; background-color: #ddd9d1; }
+button:focus, entry:focus { outline-color: #75557d; }
+headerbar, .titlebar {
+  background-image: none;
+  background-color: #A47DAB;
+  color: #ffffff;
+  box-shadow: none;
+  text-shadow: none;
+}
+headerbar:backdrop, .titlebar:backdrop { background-color: #aaa3ac; color: #302b32; }
+toolbar, menubar { background-color: #d5d1c8; }
+entry { background-color: @theme_base_color; color: @theme_text_color; }
+selection, row:selected, menuitem:hover {
+  background-color: @theme_selected_bg_color;
+  color: @theme_selected_fg_color;
+}
+/* Classic gray panel surfaces; window title bars retain the lilac accent. */
+.mate-panel-menu-bar, .mate-panel-menu-bar menubar, .mate-panel-menu-bar menuitem,
+.mate-panel-menu-bar .background, .mate-panel-menu-bar button {
+  background-image: none;
+  background-color: #c0c0c0;
+  color: #202020;
+}
+.mate-panel-menu-bar {
+  border: none;
+  box-shadow: none;
+}
+.mate-panel-menu-bar menuitem:hover, .mate-panel-menu-bar button:hover {
+  background-color: #d4d4d4;
+  color: #202020;
+}
+/* The read-only status text sits directly on the continuous panel surface. */
+#farstation-status, #farstation-status label {
+  background-image: none;
+  background-color: #c0c0c0;
+  border: none;
+  box-shadow: none;
+  text-shadow: none;
+  outline-style: none;
+}
+/* Embedded panel applets share the bar surface. */
+.mate-panel-menu-bar .mate-panel-menu-bar,
+.mate-panel-menu-bar widget,
+na-tray-applet,
+na-tray-applet grid,
+na-tray-applet button,
+na-tray-applet button:hover,
+na-tray-applet button:active,
+na-tray-applet button:checked {
+  background-image: none;
+  background-color: #c0c0c0;
+  border: none;
+  box-shadow: none;
+  text-shadow: none;
+}

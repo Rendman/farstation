@@ -1,0 +1,12 @@
+[Applet Factory]
+Id=FarStationMenuAppletFactory
+InProcess=false
+Location=/usr/local/bin/farstation-menu
+Name=FarStation Menu
+Description=Appliance applications and system menu
+
+[FarStationMenuApplet]
+Name=FarStation Menu
+Description=Applications, settings, and terminal
+Icon=preferences-system
+Platforms=X11;

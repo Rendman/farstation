@@ -1,0 +1,105 @@
+#!/usr/bin/python3
+"""The boot counter (usr/local/lib/farstation/bootstate.py, config/grub.cfg). Run as root.
+
+  farstation-bootstate confirm [--wait SECONDS]   this boot reached the desktop: clear the pending mark and
+                                                  the failure count; a fallback slot that booted becomes the
+                                                  one to boot (fp_active). Does nothing in safe mode.
+  farstation-bootstate clear                      leave safe mode: the next boot tries the firmware again
+  farstation-bootstate reset                      also forget a fallback (Firmware Update set a new slot)
+  farstation-bootstate status                     the counter and this boot's mode, as JSON
+
+Without a FarStation boot (no farstation.boot= on the kernel command line: the installer stick, or an older
+boot menu) confirm does nothing; on a disk without the counter file every command reports it and succeeds.
+"""
+import fcntl
+import json
+import os
+import subprocess
+import sys
+import time
+
+sys.path.insert(0, '/usr/local/lib/farstation')
+import bootstate  # noqa: E402
+
+ESP = os.environ.get('FARSTATION_ESP', '/dev/disk/by-partlabel/FAR_EFI')
+CMDLINE = os.environ.get('FARSTATION_CMDLINE', '/proc/cmdline')
+LOCK = os.environ.get('FARSTATION_LOCK', '/run/farstation-update.lock')   # shared with farstation-update
+
+
+def boot_args():
+    args = {}
+    for word in open(CMDLINE).read().split():
+        if word.startswith('farstation.') and '=' in word:
+            key, _, value = word.partition('=')
+            args[key[len('farstation.'):]] = value
+    return args
+
+
+def same_disk(esp):
+    """The EFI partition is on the disk this system booted from (as farstation-update checks)."""
+    if os.environ.get('FARSTATION_ESP'):
+        return True   # tests
+    slot = boot_args().get('slot')
+    if slot not in ('A', 'B'):
+        return False
+    parent = lambda dev: subprocess.run(['lsblk', '-ndo', 'PKNAME', os.path.realpath(dev)],
+                                        capture_output=True, text=True).stdout.strip()
+    running = parent(f'/dev/disk/by-partlabel/FAR_{slot}')
+    return bool(running) and running == parent(esp)
+
+
+def desktop_up():
+    if os.environ.get('FARSTATION_ASSUME_DESKTOP'):
+        return True   # tests
+    def running(pattern, exact=False):
+        return subprocess.run(['pgrep', '-u', 'farstation'] + (['-x'] if exact else ['-f']) + [pattern],
+                              capture_output=True).returncode == 0
+    return running('mate-panel', exact=True) and running('^/usr/bin/python3 /usr/local/bin/farstation-menu$')
+
+
+def main(argv):
+    if not argv or argv[0] not in ('confirm', 'clear', 'reset', 'status'):
+        print(__doc__.strip(), file=sys.stderr)
+        return 2
+    command = argv[0]
+    args = boot_args()
+    if command == 'confirm':
+        mode = args.get('boot')
+        if mode is None:
+            print('Not a counted FarStation boot (no farstation.boot=): nothing to confirm.')
+            return 0
+        if mode == 'safe':
+            print('Safe mode: the failure count stays until "farstation-bootstate clear" or a firmware update.')
+            return 0
+        wait = int(argv[2]) if len(argv) > 2 and argv[1] == '--wait' else 0
+        deadline = time.monotonic() + wait
+        while not desktop_up():
+            if time.monotonic() >= deadline:
+                print('The desktop did not start: this boot stays counted as failed.', file=sys.stderr)
+                return 1
+            time.sleep(1)
+    if not os.path.exists(ESP) or not same_disk(ESP):
+        print(f'No FarStation EFI partition on this disk ({ESP}).')
+        return 0
+    with open(LOCK, 'a') as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        try:
+            values = bootstate.load(ESP)
+        except FileNotFoundError:
+            print('This disk has no boot counter (installed by an older installer).')
+            return 0
+        if command == 'status':
+            print(json.dumps({'boot': args.get('boot'), 'slot': args.get('slot'), **values}))
+            return 0
+        new = {'fp_active': values.get('fp_active')}
+        if command == 'confirm' and args.get('boot') == 'fallback':
+            new['fp_active'] = args.get('slot', '').lower() or None
+        if command == 'reset':
+            new = {}
+        bootstate.store(ESP, new)
+    print(f'Boot counter {command}: ' + (json.dumps(new) if any(new.values()) else 'clear'))
+    return 0
+
+
+if __name__ == '__main__':
+    sys.exit(main(sys.argv[1:]))

@@ -1,0 +1,91 @@
+#!/usr/bin/python3
+"""Appliance menus with session controls kept separate from panel power control."""
+import gi
+gi.require_version('Gtk', '3.0')
+gi.require_version('MatePanelApplet', '4.0')
+from gi.repository import Gio, Gtk, MatePanelApplet
+
+# Each entry: (label, launcher), (None, None) for a separator, or (label, [entries]) for a flyout.
+MENUS = {
+    'Applications': [('Omnissa Horizon', 'farstation-horizon.desktop'),
+                     ('Farpoint', 'farpoint.desktop'),
+                     (None, None),
+                     ('Tools', [('Web Browser', 'farstation-browser.desktop'),
+                                ('Terminal', 'farstation-terminal.desktop')])],
+    'System': [('Settings', 'farstation-settings.desktop'),
+               (None, None),
+               ('About FarStation', 'farstation-about.desktop')],
+}
+
+
+def available(desktop):
+    """Whether the launcher loads. GLib refuses one whose file is missing or whose program isn't
+    executable, and PyGObject then raises instead of returning None: one bad entry must not take the
+    whole menu (and with it the top panel) down."""
+    try:
+        return Gio.DesktopAppInfo.new(desktop) is not None
+    except TypeError:
+        return False
+
+
+def launch(_item, desktop, applet):
+    try:
+        if desktop:
+            application = Gio.DesktopAppInfo.new(desktop)
+            if application is None:
+                raise RuntimeError('Launcher unavailable: ' + desktop)
+            application.launch([], None)
+    except Exception as error:
+        dialog = Gtk.MessageDialog(transient_for=applet.get_toplevel(), modal=True,
+                                   message_type=Gtk.MessageType.ERROR, buttons=Gtk.ButtonsType.OK,
+                                   text='Unable to open this menu item')
+        dialog.format_secondary_text(str(error))
+        dialog.run()
+        dialog.destroy()
+
+
+def build_menu(entries, applet):
+    """The menu for entries, without unavailable launchers, empty flyouts, or separators left at either end
+    or doubled by what was left out."""
+    items = []
+    for label, target in entries:
+        if label is None:
+            items.append(None)
+        elif isinstance(target, list):   # a flyout
+            submenu = build_menu(target, applet)
+            if submenu.get_children():
+                item = Gtk.MenuItem(label=label)
+                item.set_submenu(submenu)
+                items.append(item)
+        elif available(target):   # not installed in this image (or unusable): no dead entry
+            item = Gtk.MenuItem(label=label)
+            item.connect('activate', launch, target, applet)
+            items.append(item)
+    menu = Gtk.Menu()
+    previous = None
+    for i, item in enumerate(items):
+        if item is None:
+            if previous is None or all(rest is None for rest in items[i + 1:]):
+                continue
+            item = Gtk.SeparatorMenuItem()
+        menu.append(item)
+        previous = item if not isinstance(item, Gtk.SeparatorMenuItem) else None
+    return menu
+
+
+def factory(applet, iid, _data):
+    if iid != 'FarStationMenuApplet':
+        return False
+    bar = Gtk.MenuBar()
+    for heading, entries in MENUS.items():
+        root = Gtk.MenuItem(label=heading)
+        root.set_submenu(build_menu(entries, applet))
+        bar.append(root)
+    applet.add(bar)
+    applet.show_all()
+    return True
+
+
+if __name__ == '__main__':
+    MatePanelApplet.Applet.factory_main('FarStationMenuAppletFactory', True,
+                                       MatePanelApplet.Applet.__gtype__, factory, None)

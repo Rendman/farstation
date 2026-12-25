@@ -1,0 +1,8 @@
+[Plymouth Theme]
+Name=FarStation
+Description=The FarStation logo and a row of stage icons that light up as the system starts
+ModuleName=script
+
+[script]
+ImageDir=/usr/share/plymouth/themes/farstation
+ScriptFile=/usr/share/plymouth/themes/farstation/farstation.script

@@ -1,0 +1,61 @@
+#!/bin/bash
+# Run as root on FarStation. Never accepts an arbitrary target block device.
+set -euo pipefail
+[[ $EUID == 0 && $# == 1 ]] || { echo 'Usage: pkexec /usr/local/sbin/farstation-update farstation-update.img' >&2; exit 2; }
+IMAGE=$(realpath -- "$1")
+[[ -f $IMAGE ]] || { echo 'Expected a FarStation update image (farstation-update.img).' >&2; exit 1; }
+exec 9>/run/farstation-update.lock
+flock -n 9 || { echo 'An update is already running.' >&2; exit 1; }
+ACTIVE=$(sed -n 's/.*farstation.slot=\([AB]\)\( .*\|$\)/\1/p' /proc/cmdline)
+[[ $ACTIVE == A || $ACTIVE == B ]] || { echo 'Cannot identify running slot.' >&2; exit 1; }
+INACTIVE=A
+[[ $ACTIVE != A ]] || INACTIVE=B
+CURRENT=$(readlink -f "/dev/disk/by-partlabel/FAR_$ACTIVE")
+TARGET=$(readlink -f "/dev/disk/by-partlabel/FAR_$INACTIVE")
+ESP=$(readlink -f /dev/disk/by-partlabel/FAR_EFI)
+[[ -b $CURRENT && -b $TARGET && -b $ESP && $CURRENT != "$TARGET" ]]
+[[ $(findmnt -n -o SOURCE /run/live/medium) == "$CURRENT" ]] || { echo 'Running live medium does not match active slot.' >&2; exit 1; }
+PARENT=$(lsblk -ndo PKNAME "$CURRENT")
+[[ -n $PARENT && $(lsblk -ndo PKNAME "$TARGET") == "$PARENT" && $(lsblk -ndo PKNAME "$ESP") == "$PARENT" ]]
+[[ -z $(lsblk -nr -o MOUNTPOINTS "$TARGET" | tr -d '[:space:]') ]] || { echo 'Inactive slot is mounted.' >&2; exit 1; }
+REGION=$(python3 /usr/local/lib/farstation/image-layout.py "$IMAGE")
+read -r OFFSET SIZE <<<"$REGION"
+LOOP=
+MNT=
+cleanup() {
+    if [[ -n $MNT ]]; then
+        if mountpoint -q "$MNT"; then umount "$MNT"; fi
+        rmdir "$MNT"
+    fi
+    if [[ -n $LOOP ]]; then losetup -d "$LOOP"; fi
+}
+trap cleanup EXIT
+# Map only the source A slot, read-only. No temporary 2 GiB extraction is needed.
+LOOP=$(losetup --find --show --read-only --offset "$OFFSET" --sizelimit "$SIZE" "$IMAGE")
+[[ $(blkid -p -s TYPE -o value "$LOOP") == ext4 ]] || { echo 'Invalid slot filesystem.' >&2; exit 1; }
+# (debugfs's whole output captured: `| grep -q` under pipefail could fail a match when grep quits early)
+regular_file() { [[ $(debugfs -R "stat $1" "$LOOP" 2>&1) == *'Type: regular'* ]]; }
+regular_file /live/filesystem.squashfs
+regular_file /live/vmlinuz
+regular_file /live/initrd.img
+[[ $(blockdev --getsize64 "$TARGET") == "$SIZE" ]]
+echo "Running slot: $ACTIVE. Writing inactive slot: $INACTIVE ($TARGET)."
+dd if="$LOOP" of="$TARGET" bs=16M conv=fsync status=progress
+e2label "$TARGET" "FAR_$INACTIVE"
+tune2fs -U random "$TARGET"
+MNT=$(mktemp -d /run/farstation-esp.XXXXXX)
+mount "$ESP" "$MNT"
+test -f "$MNT/EFI/farstation/grub.cfg"
+printf 'set default=slot-%s\n' "${INACTIVE,,}" >"$MNT/EFI/farstation/active.cfg.new"
+sync -f "$MNT/EFI/farstation/active.cfg.new"
+mv "$MNT/EFI/farstation/active.cfg.new" "$MNT/EFI/farstation/active.cfg"
+sync -f "$MNT"
+umount "$MNT"
+# A fresh start for the boot counter: the new slot gets its tries, and a fallback no longer overrides
+# active.cfg. Written in place with the partition unmounted. This script holds /run/farstation-update.lock, which
+# keeps farstation-bootstate.service out meanwhile, so the reset takes a lock of its own.
+if [[ -x /usr/local/sbin/farstation-bootstate ]]; then
+    FARSTATION_LOCK=/run/farstation-update.lock.counter /usr/local/sbin/farstation-bootstate reset || \
+        echo 'Could not reset the boot counter; the new slot still boots, counted from where it was.'
+fi
+echo "Updated inactive slot $INACTIVE. Reboot to activate; slot $ACTIVE remains available in the boot menu."

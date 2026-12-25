@@ -1,0 +1,14 @@
+# Boot splash: lights the "storage" icon (usr/share/plymouth/themes/farstation). Does nothing without a splash.
+[Unit]
+Description=Boot splash: root filesystem ready
+DefaultDependencies=no
+ConditionKernelCommandLine=splash
+After=local-fs.target
+Before=sysinit.target
+
+[Service]
+Type=oneshot
+ExecStart=-/usr/bin/plymouth update --status=storage
+
+[Install]
+WantedBy=sysinit.target

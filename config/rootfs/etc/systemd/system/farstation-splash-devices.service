@@ -1,0 +1,14 @@
+# Boot splash: lights the "devices" icon (usr/share/plymouth/themes/farstation). Does nothing without a splash.
+[Unit]
+Description=Boot splash: devices found
+DefaultDependencies=no
+ConditionKernelCommandLine=splash
+After=systemd-udev-trigger.service local-fs.target
+Before=sysinit.target
+
+[Service]
+Type=oneshot
+ExecStart=-/usr/bin/plymouth update --status=devices
+
+[Install]
+WantedBy=sysinit.target

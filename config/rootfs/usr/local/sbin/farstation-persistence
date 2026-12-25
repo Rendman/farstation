@@ -1,0 +1,24 @@
+#!/bin/bash
+# Adds paths that newer firmware persists to the installed persistence.conf. The persistence partition
+# (and its persistence.conf) survives firmware updates, so a path added to the image's list would never
+# reach a device installed earlier. live-boot reads the file at boot: an added path persists from the
+# next boot on.
+set -euo pipefail
+WANTED=${FARSTATION_WANTED:-/usr/local/share/farstation/persistence.conf}
+LOWER=${FARSTATION_LOWER:-/run/live/rootfs/filesystem.squashfs}
+shopt -s nullglob
+for conf in "${FARSTATION_PERSISTENCE:-/run/live/persistence}"/*/persistence.conf; do
+    while IFS= read -r line; do
+        [[ -z $line || $line == \#* ]] && continue
+        grep -qxF -- "$line" "$conf" && continue
+        # live-boot panics at boot on a union path the firmware lacks (no lower directory for the overlay).
+        dir=${line%% *}
+        if [[ ! -d $LOWER$dir || -L $LOWER$dir ]]; then
+            echo "Not adding $dir: this firmware has no such directory" >&2
+            continue
+        fi
+        printf '%s\n' "$line" >>"$conf"
+        echo "Added to $conf: $line (persists from the next boot)"
+    done <"$WANTED"
+    sync -f "$conf"
+done

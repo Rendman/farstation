@@ -1,0 +1,13 @@
+style "farstation" {
+  bg[NORMAL] = "#e8e5dd"
+  fg[NORMAL] = "#28252a"
+  base[NORMAL] = "#f5f3ee"
+  text[NORMAL] = "#28252a"
+  bg[SELECTED] = "#A47DAB"
+  fg[SELECTED] = "#ffffff"
+  base[SELECTED] = "#A47DAB"
+  text[SELECTED] = "#ffffff"
+  xthickness = 2
+  ythickness = 2
+}
+class "*" style "farstation"

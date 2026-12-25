@@ -1,0 +1,186 @@
+#!/usr/bin/python3
+"""Install FarStation (the installer stick's desktop opens it): choose the internal disk, then install."""
+import json
+from pathlib import Path
+import subprocess
+import sys
+sys.path.insert(0, '/usr/local/lib/farstation')
+
+MIN_BYTES = 5376 * 1048576
+SLOT_BYTES = 2147483648
+FARSTATION_PARTS = ['FAR_EFI', 'FAR_A', 'FAR_B', 'persistence']
+
+
+def installer_mode(cmdline=None):
+    if cmdline is None:
+        try:
+            cmdline = Path('/proc/cmdline').read_text()
+        except OSError:
+            return False
+    return 'farstation.installer=1' in cmdline.split()
+
+
+def stick_disk():
+    """The disk the installer runs from (the parent of /run/live/medium)."""
+    try:
+        medium = subprocess.run(['findmnt', '-n', '-o', 'SOURCE', '/run/live/medium'], capture_output=True,
+                                text=True, timeout=5).stdout.strip()
+        return subprocess.run(['lsblk', '-ndo', 'PKNAME', medium], capture_output=True, text=True,
+                              timeout=5).stdout.strip()
+    except (OSError, subprocess.SubprocessError):
+        return ''
+
+
+def has_farstation(disk):
+    parts = [c for c in disk.get('children') or [] if c.get('type') == 'part']
+    return ([p.get('partlabel') for p in parts] == FARSTATION_PARTS
+            and all(int(p.get('size') or 0) == SLOT_BYTES for p in parts[1:3]))
+
+
+def candidates(devices, stick):
+    """Disks FarStation can go on: whole, writable, big enough, not the stick, not loop/zram/optical."""
+    found = []
+    for disk in devices:
+        if disk.get('type') != 'disk' or disk.get('name') == stick or disk.get('ro') in (True, '1', 1):
+            continue
+        if disk.get('name', '').startswith(('loop', 'zram', 'sr', 'ram')) or int(disk.get('size') or 0) < MIN_BYTES:
+            continue
+        found.append(disk)
+    return found
+
+
+def describe(disk):
+    size = int(disk.get('size') or 0)
+    model = ' '.join((disk.get('model') or '').split()) or {'mmc': 'Built-in eMMC', 'nvme': 'NVMe SSD'}.get(
+        disk.get('tran') or '', 'Disk')
+    usb = ' — USB' if (disk.get('tran') == 'usb' or disk.get('rm') in (True, '1', 1)) else ''
+    return f'{model}, {size / 1e9:.0f} GB ({disk["name"]}){usb}'
+
+
+def list_disks():
+    out = subprocess.run(['lsblk', '-J', '-b', '-o', 'NAME,TYPE,SIZE,MODEL,TRAN,RM,RO,PARTLABEL'],
+                         capture_output=True, text=True, timeout=10, check=True).stdout
+    return candidates(json.loads(out).get('blockdevices', []), stick_disk())
+
+
+def release_version():
+    try:
+        for line in Path('/etc/farstation-release').read_text().splitlines():
+            if line.startswith('VERSION='):
+                return line.split('=', 1)[1].strip()
+    except OSError:
+        pass
+    return ''
+
+
+def main():
+    if not installer_mode():
+        return   # an installed FarStation: the autostart entry does nothing
+    from ui import Gtk, message, run_operation
+    version = release_version()
+    window = Gtk.Window(title='Install FarStation')
+    window.set_default_size(520, -1)
+    window.set_position(Gtk.WindowPosition.CENTER)
+    window.set_resizable(False)
+    box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=12)
+    box.set_border_width(20)
+    window.add(box)
+    title = Gtk.Label()
+    title.set_markup('<span size="large" weight="bold">Install FarStation%s</span>' % (' ' + version if version else ''))
+    title.set_xalign(0)
+    box.pack_start(title, False, False, 0)
+    intro = Gtk.Label(label='Choose the disk to install FarStation on. Remove the stick and restart when it '
+                            'finishes. (This desktop runs from the stick; nothing you change here is kept.)')
+    intro.set_line_wrap(True)
+    intro.set_xalign(0)
+    box.pack_start(intro, False, False, 0)
+    disks_box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6)
+    box.pack_start(disks_box, False, False, 0)
+    keep = Gtk.CheckButton(label="Keep this device's settings (networks, Bluetooth pairings, Farpoint machines)")
+    box.pack_start(keep, False, False, 0)
+    buttons = Gtk.Box(spacing=8)
+    box.pack_end(buttons, False, False, 0)
+    install = Gtk.Button(label='Install')
+    install.get_style_context().add_class('suggested-action')
+    rescan = Gtk.Button(label='Rescan')
+    restart = Gtk.Button(label='Restart')
+    buttons.pack_end(install, False, False, 0)
+    buttons.pack_end(rescan, False, False, 0)
+    buttons.pack_start(restart, False, False, 0)
+    state = {'disks': [], 'radios': []}
+
+    def selected():
+        for disk, radio in zip(state['disks'], state['radios']):
+            if radio.get_active():
+                return disk
+        return None
+
+    def update(*_):
+        disk = selected()
+        keepable = bool(disk and has_farstation(disk))
+        keep.set_sensitive(keepable)
+        keep.set_active(keepable)
+        install.set_sensitive(disk is not None)
+
+    def scan(*_):
+        for child in disks_box.get_children():
+            disks_box.remove(child)
+        try:
+            state['disks'] = list_disks()
+        except (OSError, ValueError, subprocess.SubprocessError) as error:
+            state['disks'] = []
+            message(window, 'Cannot list disks', str(error), error=True)
+        state['radios'] = []
+        group = None
+        for disk in state['disks']:
+            text = describe(disk) + ('\nFarStation is installed on it' if has_farstation(disk) else '')
+            radio = Gtk.RadioButton.new_with_label_from_widget(group, text)
+            group = group or radio
+            radio.connect('toggled', update)
+            disks_box.pack_start(radio, False, False, 0)
+            state['radios'].append(radio)
+        if not state['disks']:
+            none = Gtk.Label(label='No disk of at least 5.6 GB was found besides this stick.')
+            none.set_xalign(0)
+            disks_box.pack_start(none, False, False, 0)
+        disks_box.show_all()
+        update()
+
+    def do_install(*_):
+        disk = selected()
+        if disk is None:
+            return
+        keeping = keep.get_active() and has_farstation(disk)
+        confirm = Gtk.MessageDialog(transient_for=window, modal=True, message_type=Gtk.MessageType.WARNING,
+                                    buttons=Gtk.ButtonsType.OK_CANCEL,
+                                    text='Reinstall FarStation?' if keeping else 'Erase this disk?')
+        confirm.format_secondary_text(
+            (f'{describe(disk)}\n\nBoth firmware slots are rewritten; settings are kept.' if keeping else
+             f'{describe(disk)}\n\nEverything on this disk is erased and replaced with FarStation.')
+            + ' Keep power connected until it finishes.')
+        response = confirm.run()
+        confirm.destroy()
+        if response != Gtk.ResponseType.OK:
+            return
+        window.hide()
+        done = {}
+        run_operation('Install FarStation', 'Installing FarStation. Keep power connected; this takes a few minutes.',
+                      ['pkexec', '/usr/local/sbin/farstation-install', 'keep' if keeping else 'erase',
+                       '/dev/' + disk['name']],
+                      'FarStation is installed. Remove the installer stick, then restart.', outcome=done)
+        window.show_all()
+        scan()
+        if done.get('ok'):
+            restart.grab_focus()
+
+    install.connect('clicked', do_install)
+    rescan.connect('clicked', scan)
+    restart.connect('clicked', lambda *_: subprocess.run(['systemctl', 'reboot']))
+    window.connect('destroy', Gtk.main_quit)
+    window.show_all()
+    scan()
+    Gtk.main()
+
+
+if __name__ == '__main__':
+    main()

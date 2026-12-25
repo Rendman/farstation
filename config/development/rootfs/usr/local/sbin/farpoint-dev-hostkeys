@@ -1,0 +1,39 @@
+#!/usr/bin/python3
+"""Initialize per-device keys only on mounted persistence, never at image build."""
+import os
+from pathlib import Path
+import shutil
+import subprocess
+import tempfile
+
+
+def initialize(base):
+    os.umask(0o077)
+    target = base / 'dev-ssh'
+    if target.exists():
+        for kind in ('ed25519', 'rsa'):
+            key = target / ('ssh_host_' + kind + '_key')
+            subprocess.run(['ssh-keygen', '-y', '-f', str(key)], check=True, capture_output=True)
+        return
+    temporary = Path(tempfile.mkdtemp(prefix='.dev-ssh-', dir=base))
+    try:
+        for kind in ('ed25519', 'rsa'):
+            subprocess.run(['ssh-keygen', '-q', '-t', kind, '-N', '', '-f',
+                            str(temporary / ('ssh_host_' + kind + '_key'))], check=True)
+        temporary.rename(target)
+    finally:
+        if temporary.exists():
+            shutil.rmtree(temporary)
+
+
+if __name__ == '__main__':
+    base = Path('/var/lib/farstation')
+    subprocess.run(['mountpoint', '-q', str(base)], check=True)
+    if (base / 'development-disabled').exists():
+        raise SystemExit('Development access disabled on this device')
+    initialize(base)
+    report = subprocess.run(['ssh-keygen', '-lf', str(base / 'dev-ssh/ssh_host_ed25519_key.pub')],
+                            check=True, capture_output=True, text=True).stdout
+    fingerprint = Path('/run/farpoint-dev-hostkey.txt')
+    fingerprint.write_text(report)
+    fingerprint.chmod(0o644)

@@ -1,0 +1,80 @@
+#!/usr/bin/python3
+"""Executed in Debian chroot after the normal appliance configuration."""
+from pathlib import Path
+import subprocess
+
+
+def run(*args, **kwargs):
+    return subprocess.run(args, check=True, **kwargs)
+
+
+def main():
+    mode = Path('/tmp/farpoint-dev-auth-mode').read_text()
+    if mode not in ('key', 'password'):
+        raise ValueError('Unknown development authentication mode')
+    credential = Path('/tmp/farpoint-dev-credential')
+    # Fixed UID prevents persistent home ownership changing between firmware builds.
+    run('useradd', '--uid', '1100', '-m', '-s', '/bin/bash', 'farpoint-dev')
+    Path('/home/farpoint-dev').chmod(0o751)
+    run('usermod', '-aG', 'render', 'farstation')
+    if mode == 'password':
+        run('chpasswd', '-e', input='farpoint-dev:' + credential.read_text() + '\n', text=True)
+    else:
+        run('passwd', '-l', 'farpoint-dev')
+        Path('/etc/ssh/farpoint-dev-authorized-keys').write_text(credential.read_text())
+        Path('/etc/ssh/farpoint-dev-authorized-keys').chmod(0o644)
+    credential.unlink()
+    Path('/tmp/farpoint-dev-auth-mode').unlink()
+    # Optional: the farstation desktop account gets a password and password SSH (no sudo); it still
+    # logs in to the desktop automatically.
+    ssh_users = ['farpoint-dev']
+    farstation = Path('/tmp/farstation-credential')
+    if farstation.exists():
+        if mode != 'password':
+            raise ValueError('A farstation password needs password-mode development SSH')
+        run('chpasswd', '-e', input='farstation:' + farstation.read_text() + '\n', text=True)
+        farstation.unlink()
+        ssh_users.append('farstation')
+    Path('/etc/ssh/farpoint-dev-sshd.conf').write_text(f'''Port 22
+ListenAddress 0.0.0.0
+ListenAddress ::
+HostKey /var/lib/farstation/dev-ssh/ssh_host_ed25519_key
+HostKey /var/lib/farstation/dev-ssh/ssh_host_rsa_key
+PermitRootLogin no
+AllowUsers {' '.join(ssh_users)}
+PubkeyAuthentication {'yes' if mode == 'key' else 'no'}
+AuthorizedKeysFile /etc/ssh/farpoint-dev-authorized-keys
+PasswordAuthentication {'yes' if mode == 'password' else 'no'}
+KbdInteractiveAuthentication no
+AuthenticationMethods {'publickey' if mode == 'key' else 'password'}
+PermitEmptyPasswords no
+UsePAM yes
+DisableForwarding yes
+AllowAgentForwarding no
+AllowTcpForwarding no
+X11Forwarding no
+PermitTunnel no
+PermitUserEnvironment no
+MaxAuthTries 3
+LoginGraceTime 30
+Subsystem sftp internal-sftp
+''')
+    sudoers = Path('/etc/sudoers.d/farpoint-dev')
+    sudoers.write_text('farpoint-dev ALL=(ALL:ALL) NOPASSWD: ALL\n')
+    sudoers.chmod(0o440)
+    run('visudo', '-cf', sudoers)
+    # Use only our standalone configuration; no package socket/service activation.
+    run('systemctl', 'disable', 'ssh.service', 'ssh.socket')
+    run('systemctl', 'mask', '--force', 'ssh.service', 'ssh.socket', 'sshd.service')
+    for path in Path('/etc/ssh').glob('ssh_host_*'):
+        path.unlink()
+    run('systemctl', 'enable', 'farpoint-dev-sshd.service')
+    for directory in ('bin', 'sbin'):
+        for path in Path('/usr/local', directory).glob('farpoint-*'):
+            path.chmod(0o755)
+    Path('/etc/farstation-development').write_text(mode + '\n')
+    Path('/etc/farstation-packages.txt').write_text(run('dpkg-query', '-W', capture_output=True, text=True).stdout)
+
+
+if __name__ == '__main__':
+    main()

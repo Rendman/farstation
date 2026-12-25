@@ -1,0 +1,16 @@
+# Boot counter (usr/local/sbin/farstation-bootstate): once the desktop is up, this boot counts as good and the
+# boot menu stops falling back. If the desktop never starts, the boot stays counted as failed.
+[Unit]
+Description=FarStation boot counter: confirm this boot reached the desktop
+After=lightdm.service
+Wants=lightdm.service
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/sbin/farstation-bootstate confirm --wait 300
+TimeoutStartSec=330
+StandardOutput=journal+console
+StandardError=journal+console
+
+[Install]
+WantedBy=graphical.target

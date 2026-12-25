@@ -1,0 +1,10 @@
+[Desktop Entry]
+Type=Application
+Name=Web Browser
+Comment=Search the web or open a web console (Proxmox, a router) during diagnostics
+Exec=/usr/bin/firefox-esr %u
+Icon=/usr/share/icons/FarStation/scalable/apps/web-browser.svg
+Terminal=false
+Categories=Network;WebBrowser;
+StartupWMClass=firefox-esr
+OnlyShowIn=MATE;

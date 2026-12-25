@@ -1,0 +1,339 @@
+#!/usr/bin/python3
+"""Show a live, read-only diagnostic report for the local CAC stack: an overall verdict; on the left each
+check with a status badge, grouped by Software, Reader, Card and Certificates; on the right the card's
+certificates, with the details of the selected one."""
+import os
+import sys
+import threading
+sys.path.insert(0, '/usr/local/lib/farstation')
+from ui import GLib, Gtk
+import gi
+gi.require_version('Pango', '1.0')
+from gi.repository import Gdk, Pango
+from cac_diagnostics import NOTE, SECTIONS, diagnose
+
+ICON = '/usr/share/icons/FarStation/scalable/apps/cac-diagnostics.svg'
+CSS = b'''
+.badge { border-radius: 999px; min-width: 22px; min-height: 22px; font-weight: bold; color: #ffffff; }
+.badge.big { min-width: 48px; min-height: 48px; font-size: 26px; }
+.PASS { background-color: #2e9e5b; }
+.WARN { background-color: #d08a12; }
+.WAIT { background-color: #3d7fc4; }
+.FAIL { background-color: #c8423b; }
+.RUN  { background-color: #8a7a91; }
+.headline { font-size: 18px; font-weight: bold; }
+.section { font-weight: bold; }
+.dim { opacity: 0.7; }
+.small { font-size: smaller; }
+.cert-row { padding: 8px 6px; }
+.field { opacity: 0.7; }
+'''
+GLYPH = {'PASS': '✓', 'WARN': '!', 'WAIT': '…', 'FAIL': '✕', 'RUN': '…'}
+
+
+def badge(status, big=False):
+    label = Gtk.Label(label=GLYPH[status])
+    context = label.get_style_context()
+    for name in ('badge', status) + (('big',) if big else ()):
+        context.add_class(name)
+    label.set_valign(Gtk.Align.CENTER)
+    return label
+
+
+def styled(text, *classes, **props):
+    label = Gtk.Label(label=text, xalign=0, **props)
+    for name in classes:
+        label.get_style_context().add_class(name)
+    return label
+
+
+def verdict(results, finished):
+    """Overall status, headline and detail from the (status, section, text) results so far."""
+    if not finished:
+        return 'RUN', 'Checking your card…', 'This takes a few seconds.'
+    for wanted, title in (('FAIL', 'Problem found'), ('WAIT', 'Insert your card'), ('WARN', 'Card works, with warnings')):
+        for status, _, text in results:
+            if status == wanted:
+                return wanted, title, text
+    if not results:
+        return 'FAIL', 'Diagnostics could not run', 'Run them again.'
+    return 'PASS', 'Card ready', 'The reader, card and certificates all check out.'
+
+
+def expiry(info):
+    days = info.get('days_left')
+    if days is None:
+        return 'expiry unknown'
+    if days < 0:
+        return f'expired {-days} days ago'
+    return f'expires in {days} days' if days != 1 else 'expires tomorrow'
+
+
+def detail_fields(info):
+    """(field, value) rows for the certificate details panel."""
+    login = 'Yes' if info.get('smart_card_logon') else 'No (not the login certificate)'
+    return [
+        ('Issued to', info.get('subject_cn', '')),
+        ('Issued by', info.get('issuer_cn', '')),
+        ('Valid from', info.get('not_before', '')),
+        ('Valid until', f"{info.get('not_after', '')} ({expiry(info)})"),
+        ('Dates', info.get('dates', '')),
+        ('Trust chain', info.get('chain', '')),
+        ('Smart-card login', login),
+        ('Key usage', info.get('key_usage', '') or 'Not stated'),
+        ('Extended key usage', info.get('extended_key_usage', '') or 'Not stated'),
+        ('Alternative names', info.get('alt_names', '') or 'None'),
+        ('Key', info.get('key', '')),
+        ('Serial number', info.get('serial', '')),
+        ('SHA-256 fingerprint', info.get('fingerprint', '')),
+        ('Subject', info.get('subject', '')),
+        ('Issuer', info.get('issuer', '')),
+        ('On the card', ' — '.join(x for x in (info.get('label', ''), info.get('name', '')) if x)),
+    ]
+
+
+def main():
+    provider = Gtk.CssProvider()
+    provider.load_from_data(CSS)
+    Gtk.StyleContext.add_provider_for_screen(Gdk.Screen.get_default(), provider,
+                                             Gtk.STYLE_PROVIDER_PRIORITY_APPLICATION)
+    window = Gtk.Window(title='CAC Diagnostics')
+    window.set_default_size(1060, 680)
+    window.set_position(Gtk.WindowPosition.CENTER)
+    if os.path.exists(ICON):
+        window.set_icon_from_file(ICON)
+    outer = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=14)
+    outer.set_border_width(18)
+    window.add(outer)
+
+    # Verdict header.
+    header = Gtk.Box(spacing=14)
+    header_badge = Gtk.Box()
+    titles = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=4)
+    headline = styled('', 'headline')
+    detail = styled('')
+    detail.set_line_wrap(True)
+    titles.pack_start(headline, False, False, 0)
+    titles.pack_start(detail, False, False, 0)
+    titles.set_valign(Gtk.Align.CENTER)
+    header.pack_start(header_badge, False, False, 0)
+    header.pack_start(titles, True, True, 0)
+    outer.pack_start(header, False, False, 0)
+    outer.pack_start(Gtk.Separator(), False, False, 0)
+
+    panes = Gtk.Paned(orientation=Gtk.Orientation.HORIZONTAL)
+    outer.pack_start(panes, True, True, 0)
+
+    # Left: one list of checks per section, shown once it has a result.
+    sections = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=16)
+    sections.set_margin_end(12)
+    lists = {}
+    for name in SECTIONS:
+        box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6)
+        rows = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6)
+        rows.set_margin_start(6)
+        box.pack_start(styled(name, 'section'), False, False, 0)
+        box.pack_start(rows, False, False, 0)
+        box.set_no_show_all(True)
+        sections.pack_start(box, False, False, 0)
+        lists[name] = (box, rows)
+    checks_scroll = Gtk.ScrolledWindow()
+    checks_scroll.set_policy(Gtk.PolicyType.NEVER, Gtk.PolicyType.AUTOMATIC)
+    checks_scroll.set_size_request(380, -1)
+    checks_scroll.add(sections)
+    panes.pack1(checks_scroll, resize=True, shrink=False)
+
+    # Right: the card's certificates, and the selected one's details.
+    right = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=8)
+    right.set_margin_start(12)
+    right.pack_start(styled('Certificates on the card', 'section'), False, False, 0)
+    stack = Gtk.Stack()
+    placeholder = styled('', 'dim', yalign=0)
+    placeholder.set_line_wrap(True)
+    stack.add_named(placeholder, 'empty')
+    certs_box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=10)
+    cert_list = Gtk.ListBox()
+    cert_list.set_selection_mode(Gtk.SelectionMode.SINGLE)
+    list_frame = Gtk.Frame()
+    list_frame.add(cert_list)
+    certs_box.pack_start(list_frame, False, False, 0)
+    grid = Gtk.Grid(column_spacing=14, row_spacing=6)
+    grid.set_margin_top(4)
+    detail_scroll = Gtk.ScrolledWindow()
+    detail_scroll.set_policy(Gtk.PolicyType.NEVER, Gtk.PolicyType.AUTOMATIC)
+    detail_scroll.add(grid)
+    certs_box.pack_start(detail_scroll, True, True, 0)
+    copy_pem = Gtk.Button(label='Copy Certificate (PEM)')
+    copy_pem.set_halign(Gtk.Align.START)
+    certs_box.pack_start(copy_pem, False, False, 0)
+    stack.add_named(certs_box, 'certs')
+    right.pack_start(stack, True, True, 0)
+    right.set_size_request(460, -1)
+    panes.pack2(right, resize=True, shrink=False)
+
+    note = styled(NOTE, 'dim', 'small')
+    note.set_line_wrap(True)
+    outer.pack_start(note, False, False, 0)
+
+    buttons = Gtk.Box(spacing=8)
+    copy = Gtk.Button(label='Copy Report')
+    rerun = Gtk.Button(label='Run Again')
+    close_button = Gtk.Button(label='Close')
+    buttons.pack_start(copy, False, False, 0)
+    buttons.pack_end(close_button, False, False, 0)
+    buttons.pack_end(rerun, False, False, 0)
+    outer.pack_start(buttons, False, False, 0)
+
+    state = {'alive': True, 'results': [], 'certs': [], 'run': 0}
+
+    def show_verdict(finished):
+        status, title, text = verdict(state['results'], finished)
+        for child in header_badge.get_children():
+            header_badge.remove(child)
+        header_badge.pack_start(badge(status, big=True), False, False, 0)
+        headline.set_text(title)
+        detail.set_text(text)
+        header_badge.show_all()
+
+    def add_row(status, section, text):
+        box, rows = lists.get(section, lists[SECTIONS[-1]])
+        row = Gtk.Box(spacing=10)
+        row.pack_start(badge(status), False, False, 0)
+        label = styled(text)
+        label.set_line_wrap(True)
+        row.pack_start(label, True, True, 0)
+        rows.pack_start(row, False, False, 0)
+        box.set_no_show_all(False)
+        box.show_all()
+
+    def show_details(info):
+        for child in grid.get_children():
+            grid.remove(child)
+        for line, (field, value) in enumerate(detail_fields(info)):
+            name = styled(field, 'field', yalign=0)
+            text = styled(value or '—', selectable=True)
+            text.set_line_wrap(True)
+            text.set_line_wrap_mode(Pango.WrapMode.WORD_CHAR)
+            text.set_hexpand(True)
+            grid.attach(name, 0, line, 1, 1)
+            grid.attach(text, 1, line, 1, 1)
+        grid.show_all()
+
+    def add_certificate(info):
+        state['certs'].append(info)
+        row = Gtk.Box(spacing=10)
+        row.get_style_context().add_class('cert-row')
+        row.pack_start(badge(info.get('status', 'WARN')), False, False, 0)
+        text = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=2)
+        title = styled(info.get('label') or info.get('name', 'Certificate'), 'section', ellipsize=Pango.EllipsizeMode.END)
+        login = ' · smart-card login' if info.get('smart_card_logon') else ''
+        sub = styled(f"{info.get('subject_cn', '')} · {expiry(info)}{login}", 'dim', 'small',
+                     ellipsize=Pango.EllipsizeMode.END)
+        text.pack_start(title, False, False, 0)
+        text.pack_start(sub, False, False, 0)
+        row.pack_start(text, True, True, 0)
+        cert_list.add(row)
+        cert_list.show_all()
+        stack.set_visible_child_name('certs')
+        if len(state['certs']) == 1:
+            cert_list.select_row(cert_list.get_row_at_index(0))
+
+    def selected(_list, row):
+        if row is not None and row.get_index() < len(state['certs']):
+            show_details(state['certs'][row.get_index()])
+
+    def start(*_args):
+        state['run'] += 1
+        run = state['run']
+        state['results'], state['certs'] = [], []
+        for box, rows in lists.values():
+            for child in rows.get_children():
+                rows.remove(child)
+            box.hide()
+            box.set_no_show_all(True)
+        for child in cert_list.get_children():
+            cert_list.remove(child)
+        for child in grid.get_children():
+            grid.remove(child)
+        placeholder.set_text('Reading the card…')
+        stack.set_visible_child_name('empty')
+        rerun.set_sensitive(False)
+        copy.set_sensitive(False)
+        show_verdict(False)
+
+        def on_main(function, *args):
+            def call():
+                if state['alive'] and state['run'] == run:
+                    function(*args)
+                return GLib.SOURCE_REMOVE
+            GLib.idle_add(call)
+
+        def emit(status, section, text):
+            def append():
+                state['results'].append((status, section, text))
+                add_row(status, section, text)
+            on_main(append)
+
+        def finished():
+            show_verdict(True)
+            rerun.set_sensitive(True)
+            copy.set_sensitive(True)
+            if not state['certs']:
+                placeholder.set_text('No certificates to show. Insert your card and select Run Again.'
+                                     if any(s == 'WAIT' for s, _, _ in state['results'])
+                                     else 'No certificates could be read from the card.')
+
+        def worker():
+            try:
+                diagnose(emit, lambda info: on_main(add_certificate, info))
+            except Exception:
+                emit('FAIL', SECTIONS[-1], 'Diagnostics could not complete. Reseat the card and run again.')
+            finally:
+                on_main(finished)
+        threading.Thread(target=worker, daemon=True).start()
+        return GLib.SOURCE_REMOVE
+
+    def flash(button, text, restore):
+        button.set_label(text)
+        def back():
+            if state['alive']:
+                button.set_label(restore)
+            return GLib.SOURCE_REMOVE
+        GLib.timeout_add_seconds(2, back)
+
+    def copy_report(*_args):
+        # No names, labels or serials: this text is meant to be sent to support.
+        _status, title, text = verdict(state['results'], True)
+        lines = [f'CAC Diagnostics: {title}. {text}', '']
+        for section in SECTIONS:
+            items = [(s, t) for s, sec, t in state['results'] if sec == section]
+            if items:
+                lines.append(section)
+                lines += [f'  {s:<4}  {t}' for s, t in items]
+        lines += ['', NOTE]
+        Gtk.Clipboard.get(Gdk.SELECTION_CLIPBOARD).set_text('\n'.join(lines) + '\n', -1)
+        flash(copy, 'Copied', 'Copy Report')
+
+    def copy_certificate(*_args):
+        row = cert_list.get_selected_row()
+        if row is not None and row.get_index() < len(state['certs']):
+            Gtk.Clipboard.get(Gdk.SELECTION_CLIPBOARD).set_text(state['certs'][row.get_index()].get('pem', ''), -1)
+            flash(copy_pem, 'Copied', 'Copy Certificate (PEM)')
+
+    def quit_app(*_args):
+        state['alive'] = False
+        Gtk.main_quit()
+
+    window.connect('destroy', quit_app)
+    rerun.connect('clicked', start)
+    copy.connect('clicked', copy_report)
+    copy_pem.connect('clicked', copy_certificate)
+    cert_list.connect('row-selected', selected)
+    close_button.connect('clicked', lambda *_: window.destroy())
+    window.show_all()
+    GLib.idle_add(start)
+    Gtk.main()
+
+
+if __name__ == '__main__':
+    main()

@@ -1,0 +1,88 @@
+#!/usr/bin/python3
+"""Native read-only panel applet showing the device hostname and active IPs."""
+import ipaddress
+import json
+import socket
+import shutil
+import sys
+
+sys.path.insert(0, "/usr/local/lib/farstation")
+
+
+def status_text(hostname, interfaces):
+    addresses = []
+    for interface in interfaces:
+        if interface.get('ifname') == 'lo':
+            continue
+        for entry in interface.get('addr_info', []):
+            if entry.get('scope') != 'global':
+                continue
+            try:
+                address = ipaddress.ip_address(entry.get('local', ''))
+            except ValueError:
+                continue
+            if address.is_loopback or address.is_link_local or address.is_unspecified:
+                continue
+            value = str(address)
+            if value not in addresses:
+                addresses.append(value)
+    return f'Hostname: {hostname}    IP: ' + (', '.join(addresses) if addresses else 'Disconnected')
+
+
+def main():
+    import gi
+    gi.require_version('Gtk', '3.0')
+    gi.require_version('MatePanelApplet', '4.0')
+    from gi.repository import Gio, GLib, Gtk, MatePanelApplet
+
+    def factory(applet, iid, _data):
+        if iid != 'FarStationStatusApplet':
+            return False
+        applet.set_name('farstation-status')
+        label = Gtk.Label(label=status_text(socket.gethostname(), []))
+        label.set_xalign(0)
+        label.set_margin_start(10)
+        label.set_margin_end(10)
+        applet.add(label)
+        applet.show_all()
+        state = {'busy': False, 'alive': True}
+        from tray import start
+        tray_stop = start()
+
+        def destroy(_widget):
+            state['alive'] = False
+            tray_stop.set()
+
+        applet.connect('destroy', destroy)
+
+        def completed(process, result, *_data):
+            try:
+                success, output, _error = process.communicate_utf8_finish(result)
+                interfaces = json.loads(output) if success and process.get_successful() else []
+            except (GLib.Error, ValueError):
+                interfaces = []
+            state['busy'] = False
+            if state['alive']:
+                label.set_text(status_text(socket.gethostname(), interfaces))
+
+        def refresh():
+            if not state['alive']:
+                return GLib.SOURCE_REMOVE
+            if not state['busy']:
+                try:
+                    process = Gio.Subprocess.new([shutil.which('ip') or '/usr/sbin/ip', '-j', 'address', 'show', 'up'], Gio.SubprocessFlags.STDOUT_PIPE | Gio.SubprocessFlags.STDERR_PIPE)
+                    state['busy'] = True
+                    process.communicate_utf8_async(None, None, completed)
+                except GLib.Error:
+                    label.set_text(status_text(socket.gethostname(), []))
+            return GLib.SOURCE_CONTINUE
+
+        refresh()
+        GLib.timeout_add_seconds(3, refresh)
+        return True
+
+    MatePanelApplet.Applet.factory_main('FarStationStatusAppletFactory', True, MatePanelApplet.Applet.__gtype__, factory, None)
+
+
+if __name__ == '__main__':
+    main()

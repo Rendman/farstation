@@ -1,0 +1,12 @@
+# Boot splash: lights the "network" icon (usr/share/plymouth/themes/farstation). Does nothing without a splash.
+[Unit]
+Description=Boot splash: network started
+ConditionKernelCommandLine=splash
+After=NetworkManager.service
+
+[Service]
+Type=oneshot
+ExecStart=-/usr/bin/plymouth update --status=network
+
+[Install]
+WantedBy=multi-user.target

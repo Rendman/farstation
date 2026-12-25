@@ -1,0 +1,47 @@
+#!/bin/bash
+set -euo pipefail
+trap 'echo "FARSTATION_FAILED: readiness check failed at line $LINENO: $BASH_COMMAND" >&2' ERR
+for _ in {1..90}; do
+    if pgrep -u farstation -x mate-panel >/dev/null &&
+       pgrep -u farstation -f '^/usr/bin/python3 /usr/local/bin/farstation-status$' >/dev/null &&
+       pgrep -u farstation -f '^/usr/bin/python3 /usr/local/bin/farstation-menu$' >/dev/null; then break; fi
+    sleep 1
+done
+pgrep -u farstation -x mate-panel >/dev/null
+pgrep -u farstation -f '^/usr/bin/python3 /usr/local/bin/farstation-menu$' >/dev/null
+pgrep -u farstation -f '^/usr/bin/python3 /usr/local/bin/farstation-status$' >/dev/null
+systemctl is-active --quiet NetworkManager
+systemctl is-active --quiet pcscd.socket
+systemctl is-active --quiet horizon-USBArbitrator.service
+for _ in {1..20}; do
+    if [[ -S /run/omnissa/eucusbarbitrator-socket ]]; then break; fi
+    sleep 1
+done
+test -S /run/omnissa/eucusbarbitrator-socket
+systemctl is-active --quiet farstation-timezone.service
+systemctl is-active --quiet systemd-timesyncd.service
+test "$(timedatectl show --property=NTP --value)" = yes
+test "$(timedatectl show --property=Timezone --value)" = "$(cat /var/lib/farstation/timezone)"
+test "$(readlink -f /etc/localtime)" = "$(readlink -f "/usr/share/zoneinfo/$(cat /var/lib/farstation/timezone)")"
+test -f /usr/lib/omnissa/horizon/pkcs11/libopenscpkcs11.so
+test -n "$(find /usr/local/share/ca-certificates/dod -name '*.crt' -print -quit)"
+findmnt -n -t squashfs >/dev/null
+if grep -qw 'farstation.installer=1' /proc/cmdline; then
+    # The installer stick runs without persistence; its desktop shows Install FarStation instead.
+    for _ in {1..30}; do
+        if pgrep -u farstation -f '^/usr/bin/python3 /usr/local/bin/farstation-installer$' >/dev/null; then break; fi
+        sleep 1
+    done
+    pgrep -u farstation -f '^/usr/bin/python3 /usr/local/bin/farstation-installer$' >/dev/null
+    echo FARSTATION_READY installer
+    exit 0
+fi
+if grep -qw 'farstation.boot=safe' /proc/cmdline; then
+    # Safe mode (the boot counter's last resort) runs without the persistence partition.
+    echo FARSTATION_READY safe
+    exit 0
+fi
+findmnt -n /home >/dev/null
+findmnt -n /etc/NetworkManager/system-connections >/dev/null
+findmnt -n /var/lib/farstation >/dev/null
+echo FARSTATION_READY

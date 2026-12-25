@@ -1,0 +1,107 @@
+#!/bin/bash
+# Run as root from the FarStation installer stick (farstation-installer.img): installs this firmware onto a
+# device's internal disk. The stick boots the same firmware as a slot (FAR_INSTALL is a byte-for-byte slot
+# payload), so the installer copies its own boot medium into both slots and the EFI files the slot carries
+# (efi/) onto the EFI partition.
+#   farstation-install erase DISK   new partition table: EFI, A, B, and persistence filling the rest
+#   farstation-install keep DISK    disk already holds FarStation: rewrite EFI, A and B, keep persistence
+# Refuses to run anywhere but the installer stick, and refuses the stick itself and disks in use.
+set -euo pipefail
+MIN_BYTES=$((5376 * 1048576))
+SLOT_BYTES=2147483648
+usage() { echo 'Usage: pkexec /usr/local/sbin/farstation-install erase|keep DISK' >&2; exit 2; }
+[[ $EUID == 0 && $# == 2 ]] || usage
+MODE=$1
+[[ $MODE == erase || $MODE == keep ]] || usage
+grep -qw 'farstation.installer=1' /proc/cmdline || { echo 'Not running from the FarStation installer.' >&2; exit 1; }
+MEDIUM=$(findmnt -n -o SOURCE /run/live/medium)
+[[ -b $MEDIUM && $(lsblk -ndo PARTLABEL "$MEDIUM") == FAR_INSTALL ]] || { echo 'The installer medium is not FAR_INSTALL.' >&2; exit 1; }
+[[ ,$(findmnt -n -o OPTIONS /run/live/medium), == *,ro,* ]] || { echo 'The installer medium must be mounted read-only.' >&2; exit 1; }
+[[ $(blockdev --getsize64 "$MEDIUM") == "$SLOT_BYTES" ]] || { echo 'The installer payload is not a 2048 MiB slot.' >&2; exit 1; }
+STICK=/dev/$(lsblk -ndo PKNAME "$MEDIUM")
+TARGET=$2
+[[ $TARGET == /dev/* ]] || TARGET=/dev/$TARGET
+TARGET=$(realpath -- "$TARGET")
+[[ -b $TARGET && $(lsblk -ndo TYPE "$TARGET") == disk ]] || { echo "$TARGET is not a disk." >&2; exit 1; }
+[[ $TARGET != "$(realpath -- "$STICK")" ]] || { echo 'That is the installer stick itself.' >&2; exit 1; }
+[[ $(lsblk -ndo RO "$TARGET" | tr -d ' ') == 0 ]] || { echo "$TARGET is read-only." >&2; exit 1; }
+(( $(blockdev --getsize64 "$TARGET") >= MIN_BYTES )) || { echo "$TARGET is smaller than 5376 MiB." >&2; exit 1; }
+
+part() {  # the device of partition number $1 on the target
+    lsblk -nrpo NAME,PARTN "$TARGET" | awk -v n="$1" '$2 == n { print $1 }'
+}
+
+is_farstation() {  # exactly EFI, A, B, persistence in that order, with 2048 MiB slots
+    local names
+    names=$(lsblk -nr -o TYPE,PARTLABEL "$TARGET" | awk '$1 == "part" { print $2 }' | tr '\n' ' ')
+    [[ $names == 'FAR_EFI FAR_A FAR_B persistence ' ]] || return 1
+    [[ $(blockdev --getsize64 "$(part 2)") == "$SLOT_BYTES" && $(blockdev --getsize64 "$(part 3)") == "$SLOT_BYTES" ]]
+}
+
+[[ -z $(lsblk -nr -o MOUNTPOINTS "$TARGET" | tr -d '[:space:]') ]] || { echo "$TARGET has mounted partitions." >&2; exit 1; }
+if lsblk -nr -o TYPE "$TARGET" | awk '$0 != "disk" && $0 != "part" { other = 1 } END { exit !other }'; then
+    echo "$TARGET is in use by RAID, LVM or encryption; clear that first." >&2
+    exit 1
+fi
+[[ $MODE == erase ]] || is_farstation || { echo "$TARGET does not hold a FarStation installation to keep." >&2; exit 1; }
+exec 9>/run/farstation-install.lock
+flock -n 9 || { echo 'An installation is already running.' >&2; exit 1; }
+
+MNT=
+cleanup() {
+    if [[ -n $MNT ]]; then
+        if mountpoint -q "$MNT"; then umount "$MNT"; fi
+        rmdir "$MNT"
+    fi
+}
+trap cleanup EXIT
+
+echo "Installing FarStation onto $TARGET ($MODE)."
+if [[ $MODE == erase ]]; then
+    for p in $(lsblk -nrpo NAME,TYPE "$TARGET" | awk '$2 == "part" { print $1 }'); do wipefs -q -a "$p"; done
+    wipefs -q -a "$TARGET"
+    sfdisk -q --wipe always "$TARGET" <<'EOF'
+label: gpt
+size=256MiB, type=uefi, name=FAR_EFI
+size=2048MiB, type=linux, name=FAR_A
+size=2048MiB, type=linux, name=FAR_B
+type=linux, name=persistence
+EOF
+    udevadm settle
+    for _ in $(seq 50); do [[ -n $(part 4) && -b $(part 4) ]] && break; sleep 0.1; done
+    is_farstation || { echo 'The new partition table did not appear as expected.' >&2; exit 1; }
+fi
+ESP=$(part 1)
+mkfs.vfat -F 32 -n FAR_EFI "$ESP" >/dev/null
+for n in 2 3; do
+    label=FAR_A
+    [[ $n == 2 ]] || label=FAR_B
+    echo "Writing slot ${label#FAR_}."
+    dd if="$MEDIUM" of="$(part $n)" bs=16M conv=fsync status=none
+    e2label "$(part $n)" "$label"
+    tune2fs -U random "$(part $n)" >/dev/null
+done
+if [[ $MODE == erase ]]; then
+    echo 'Creating the persistence partition.'
+    CONF=$(mktemp -d /run/farstation-persistence.XXXXXX)
+    cp /usr/local/share/farstation/persistence.conf "$CONF/persistence.conf"
+    mkfs.ext4 -q -F -L persistence -m 0 -d "$CONF" "$(part 4)"
+    rm -r "$CONF"
+fi
+MNT=$(mktemp -d /run/farstation-esp.XXXXXX)
+mount "$ESP" "$MNT"
+cp -R /run/live/medium/efi/. "$MNT"
+test -f "$MNT/EFI/BOOT/BOOTX64.EFI" && test -f "$MNT/EFI/farstation/grub.cfg"
+printf 'set default=slot-a\n' >"$MNT/EFI/farstation/active.cfg"
+sync -f "$MNT"
+umount "$MNT"
+sync
+# A boot entry first in the boot order, so the device starts FarStation instead of falling through to PXE.
+if [[ -d /sys/firmware/efi/efivars ]] && command -v efibootmgr >/dev/null; then
+    for entry in $(efibootmgr | sed -n 's/^Boot\([0-9A-Fa-f]\{4\}\)\*\{0,1\} FarStation\b.*/\1/p'); do
+        efibootmgr -q -b "$entry" -B || true
+    done
+    efibootmgr -q --create --disk "$TARGET" --part 1 --label FarStation --loader '\EFI\BOOT\BOOTX64.EFI' \
+        || echo 'Could not add a UEFI boot entry; the firmware finds \EFI\BOOT\BOOTX64.EFI on its own on most devices.'
+fi
+echo "FarStation is installed on $TARGET."

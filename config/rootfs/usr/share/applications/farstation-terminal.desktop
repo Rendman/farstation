@@ -1,0 +1,9 @@
+[Desktop Entry]
+Type=Application
+Name=Terminal
+Comment=Open a local diagnostic shell
+Exec=mate-terminal
+Icon=/usr/share/icons/FarStation/scalable/apps/terminal.svg
+Terminal=false
+Categories=System;TerminalEmulator;
+OnlyShowIn=MATE;

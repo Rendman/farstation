@@ -1,0 +1,10 @@
+# Apply appliance defaults even when an older profile is persisted.
+/org/mate/caja/desktop/volumes-visible
+/org/mate/desktop/media-handling/automount
+/org/mate/desktop/media-handling/automount-open
+/org/mate/desktop/media-handling/autorun-never
+/org/mate/desktop/session/logout-timeout
+/org/mate/terminal/profiles/default/use-theme-colors
+/org/mate/terminal/profiles/default/background-type
+/org/mate/terminal/profiles/default/background-color
+/org/mate/terminal/profiles/default/foreground-color

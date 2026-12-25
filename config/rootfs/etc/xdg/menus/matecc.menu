@@ -1,0 +1,32 @@
+<!DOCTYPE Menu PUBLIC "-//freedesktop//DTD Menu 1.0//EN" "http://www.freedesktop.org/standards/menu-spec/1.0/menu.dtd">
+<Menu>
+  <Name>Control Center</Name>
+  <Directory>matecc.directory</Directory>
+  <DefaultAppDirs/>
+  <DefaultDirectoryDirs/>
+  <!-- Explicit entries keep newly installed desktop tools out of Settings. -->
+  <Menu>
+    <Name>Hardware</Name>
+    <Directory>mate-hardware.directory</Directory>
+    <Include>
+      <Filename>mate-display-properties.desktop</Filename>
+      <Filename>mate-keyboard.desktop</Filename>
+      <Filename>mate-settings-mouse.desktop</Filename>
+      <Filename>mate-volume-control.desktop</Filename>
+      <Filename>blueman-manager.desktop</Filename>
+      <Filename>farstation-timezone.desktop</Filename>
+      <Filename>farstation-firmware-update.desktop</Filename>
+      <Filename>farstation-cac-diagnostics.desktop</Filename>
+    </Include>
+  </Menu>
+  <Menu>
+    <Name>Internet and Network</Name>
+    <Directory>mate-internet-and-network.directory</Directory>
+    <Include><Filename>nm-connection-editor.desktop</Filename></Include>
+  </Menu>
+  <Menu>
+    <Name>Universal Access</Name>
+    <Directory>mate-settings.directory</Directory>
+    <Include><Filename>mate-at-properties.desktop</Filename></Include>
+  </Menu>
+</Menu>

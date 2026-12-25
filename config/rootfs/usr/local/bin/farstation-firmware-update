@@ -1,0 +1,34 @@
+#!/usr/bin/python3
+"""Select firmware and keep progress visible throughout its installation."""
+import sys
+sys.path.insert(0, '/usr/local/lib/farstation')
+from ui import Gtk, run_operation
+
+
+def main():
+    chooser = Gtk.FileChooserDialog(title='Select FarStation Firmware',
+                                   action=Gtk.FileChooserAction.OPEN)
+    chooser.add_buttons('Cancel', Gtk.ResponseType.CANCEL, 'Select', Gtk.ResponseType.OK)
+    file_filter = Gtk.FileFilter()
+    file_filter.set_name('FarStation update (farstation-update.img)')
+    file_filter.add_pattern('*.img')
+    chooser.add_filter(file_filter)
+    response = chooser.run()
+    image = chooser.get_filename()
+    chooser.destroy()
+    if response != Gtk.ResponseType.OK or not image:
+        return
+    confirm = Gtk.MessageDialog(modal=True, message_type=Gtk.MessageType.QUESTION,
+                                buttons=Gtk.ButtonsType.OK_CANCEL, text='Install Firmware?')
+    confirm.format_secondary_text('Write this firmware to the inactive slot? Keep power connected until installation finishes. Your settings and the running slot are retained. Reboot separately to activate the update.')
+    response = confirm.run()
+    confirm.destroy()
+    if response != Gtk.ResponseType.OK:
+        return
+    run_operation('Firmware Update', 'Installing firmware into the inactive slot. Keep power connected; this may take several minutes.',
+                  ['pkexec', '/usr/local/sbin/farstation-update', image],
+                  'Firmware installed. Reboot to activate the new slot. The previous slot remains available in the boot menu.')
+
+
+if __name__ == '__main__':
+    main()

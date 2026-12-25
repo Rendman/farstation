@@ -1,0 +1,9 @@
+[Desktop Entry]
+Type=Application
+Name=Settings
+Comment=Configure thin-client hardware and networking
+Exec=mate-control-center
+Icon=/usr/share/icons/FarStation/scalable/apps/settings.svg
+Terminal=false
+Categories=Settings;
+OnlyShowIn=MATE;

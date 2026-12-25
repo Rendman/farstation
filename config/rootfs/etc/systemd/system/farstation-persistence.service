@@ -1,0 +1,11 @@
+[Unit]
+Description=Add newly persisted paths to the FarStation persistence configuration
+After=local-fs.target
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/sbin/farstation-persistence
+RemainAfterExit=yes
+
+[Install]
+WantedBy=multi-user.target

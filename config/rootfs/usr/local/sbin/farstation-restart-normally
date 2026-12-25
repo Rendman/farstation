@@ -1,0 +1,9 @@
+#!/bin/bash
+# Leaves safe mode: clears the boot counter's failures and restarts, so the next boot tries the firmware with
+# its saved settings again (counted as usual; a failure comes back to safe mode). The safe-mode notice runs this
+# through pkexec (usr/share/polkit-1/actions/com.farstation.bootstate.policy).
+set -euo pipefail
+[[ $EUID == 0 ]] || { echo 'Run as root (pkexec).' >&2; exit 2; }
+grep -qw 'farstation.boot=safe' /proc/cmdline || { echo 'Not in safe mode.' >&2; exit 1; }
+/usr/local/sbin/farstation-bootstate clear
+systemctl reboot

@@ -1,0 +1,12 @@
+# Boot splash: lights the "sound" icon (usr/share/plymouth/themes/farstation). Does nothing without a splash.
+[Unit]
+Description=Boot splash: sound and Bluetooth started
+ConditionKernelCommandLine=splash
+After=bluetooth.service
+
+[Service]
+Type=oneshot
+ExecStart=-/usr/bin/plymouth update --status=sound
+
+[Install]
+WantedBy=multi-user.target

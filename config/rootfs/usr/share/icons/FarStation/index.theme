@@ -1,0 +1,12 @@
+[Icon Theme]
+Name=FarStation
+Comment=Lilac and gray appliance icons
+Inherits=mate,Adwaita,hicolor
+Directories=scalable/apps
+
+[scalable/apps]
+Size=48
+Type=Scalable
+MinSize=16
+MaxSize=256
+Context=Applications

@@ -1,0 +1,13 @@
+[Unit]
+Description=Restore the thin-client local time zone
+After=local-fs.target dbus.service
+Wants=dbus.service
+Before=lightdm.service
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/sbin/farstation-set-timezone --restore
+RemainAfterExit=yes
+
+[Install]
+WantedBy=multi-user.target

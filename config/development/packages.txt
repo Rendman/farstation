@@ -1,0 +1,8 @@
+# Development image only: remote administration and hardware inspection. (Farpoint's own runtime
+# packages come from its bundle, for both images: see docs/farpoint-contract.md.)
+openssh-server
+openssh-client
+pciutils
+vainfo
+mesa-utils
+ethtool

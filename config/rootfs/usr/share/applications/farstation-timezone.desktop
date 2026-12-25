@@ -1,0 +1,9 @@
+[Desktop Entry]
+Type=Application
+Name=Time Zone
+Comment=Set the thin client's local time zone
+Exec=/usr/local/bin/farstation-timezone
+Icon=/usr/share/icons/FarStation/scalable/apps/timezone.svg
+Terminal=false
+Categories=Settings;
+OnlyShowIn=MATE;

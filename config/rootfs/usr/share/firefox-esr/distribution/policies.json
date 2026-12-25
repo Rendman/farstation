@@ -1,0 +1,30 @@
+{
+  "policies": {
+    "DisableTelemetry": true,
+    "DisableFirefoxStudies": true,
+    "DisableAppUpdate": true,
+    "DisableProfileImport": true,
+    "DisableSetDesktopBackground": true,
+    "DontCheckDefaultBrowser": true,
+    "NoDefaultBookmarks": true,
+    "OverrideFirstRunPage": "",
+    "OverridePostUpdatePage": "",
+    "Homepage": {"StartPage": "homepage", "URL": "about:home"},
+    "SearchEngines": {"Default": "DuckDuckGo"},
+    "FirefoxHome": {"Search": true, "TopSites": true, "SponsoredTopSites": false, "Highlights": false,
+                    "Pocket": false, "SponsoredPocket": false, "Snippets": false, "Locked": true},
+    "FirefoxSuggest": {"WebSuggestions": false, "SponsoredSuggestions": false, "ImproveSuggest": false,
+                       "Locked": true},
+    "UserMessaging": {"WhatsNew": false, "ExtensionRecommendations": false, "FeatureRecommendations": false,
+                      "UrlbarInterventions": false, "SkipOnboarding": true, "MoreFromMozilla": false,
+                      "FirefoxLabs": false, "Locked": true},
+    "Preferences": {
+      "browser.urlbar.quicksuggest.enabled": {"Value": false, "Status": "locked"},
+      "browser.cache.disk.enable": {"Value": false, "Status": "locked"},
+      "browser.shell.checkDefaultBrowser": {"Value": false, "Status": "locked"},
+      "browser.aboutConfig.showWarning": {"Value": false, "Status": "default"},
+      "datareporting.policy.dataSubmissionEnabled": {"Value": false, "Status": "locked"},
+      "browser.download.useDownloadDir": {"Value": false, "Status": "default"}
+    }
+  }
+}

@@ -1,0 +1,7 @@
+[Desktop Entry]
+Type=Application
+Name=Install FarStation
+Comment=Opens the installer when FarStation runs from its installer stick (does nothing otherwise)
+Exec=/usr/local/bin/farstation-installer
+Terminal=false
+NoDisplay=true

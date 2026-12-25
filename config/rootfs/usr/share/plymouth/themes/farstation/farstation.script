@@ -1,0 +1,109 @@
+# FarStation boot splash (Plymouth script theme): the logo on the wallpaper's gradient and a row of stage
+# icons that light up as the system comes up. The farstation-splash-*.service units each report a stage when
+# its milestone is reached (root filesystem, devices, network, sound, desktop); a stage lights itself and every
+# one before it. On shutdown and restart the row gives way to a caption.
+# Laid out on a 1080-line screen and scaled to the display's height.
+
+screen.w = Window.GetWidth();
+screen.h = Window.GetHeight();
+screen.x = Window.GetX();
+screen.y = Window.GetY();
+scale = screen.h / 1080;
+
+background.image = Image("background.png").Scale(screen.w, screen.h);
+background.sprite = Sprite(background.image);
+background.sprite.SetPosition(screen.x, screen.y, -100);
+
+logo.image = Image("logo.png");
+logo.w = Math.Int(560 * scale);
+logo.h = Math.Int(logo.image.GetHeight() * logo.w / logo.image.GetWidth());
+logo.sprite = Sprite(logo.image.Scale(logo.w, logo.h));
+logo.sprite.SetPosition(screen.x + (screen.w - logo.w) / 2, screen.y + screen.h * 0.42 - logo.h, 10);
+
+# Stage icons, in boot order; the first (the kernel) is lit from the start.
+names[0] = "firmware";
+names[1] = "storage";
+names[2] = "devices";
+names[3] = "network";
+names[4] = "sound";
+names[5] = "desktop";
+count = 6;
+
+icon.size = Math.Int(64 * scale);
+icon.gap = Math.Int(44 * scale);
+row.w = count * icon.size + (count - 1) * icon.gap;
+row.x = screen.x + (screen.w - row.w) / 2;
+row.y = screen.y + screen.h * 0.42 + 70 * scale;
+for (i = 0; i < count; i++) {
+    x = row.x + i * (icon.size + icon.gap);
+    # The PNGs are 192 px with the 96-unit drawing in the middle 128: scale so the drawing is icon.size.
+    full = Math.Int(icon.size * 1.5);
+    pad = (full - icon.size) / 2;
+    dim[i] = Sprite(Image("icon-" + names[i] + "-dim.png").Scale(full, full));
+    dim[i].SetPosition(x - pad, row.y - pad, 20);
+    dim[i].SetOpacity(0.28);
+    lit[i] = Sprite(Image("icon-" + names[i] + ".png").Scale(full, full));
+    lit[i].SetPosition(x - pad, row.y - pad, 21);
+    lit[i].SetOpacity(0);
+    glow[i] = 0;
+}
+reached = 0;   # the furthest stage started
+
+fun reach(stage) {
+    if (stage > global.reached) global.reached = stage;   # (assignments in functions are local otherwise)
+}
+
+# The farstation-splash-*.service units report their stage by name (plymouth update --status=NAME).
+fun stage_of(name) {
+    for (i = 0; i < count; i++) {
+        if (names[i] == name) return i;
+    }
+    return 0;
+}
+
+fun status_callback(status) {
+    reach(stage_of(status));
+}
+
+mode = Plymouth.GetMode();
+booting = (mode == "boot" || mode == "resume");
+
+fun refresh_callback() {
+    for (i = 0; i < count; i++) {
+        if (booting && i <= reached && glow[i] < 1) {
+            global.glow[i] = glow[i] + 0.08;
+            if (glow[i] > 1) global.glow[i] = 1;
+            lit[i].SetOpacity(glow[i]);
+            dim[i].SetOpacity(0.28 * (1 - glow[i]));
+        }
+    }
+}
+
+# Messages (fsck, errors) and the shutdown caption, centered under the row.
+fun show_text(text, sprite_y) {
+    image = Image.Text(text, 0.95, 0.92, 0.96, 1, "DejaVu Sans " + Math.Int(17 * scale));
+    sprite = Sprite(image);
+    sprite.SetPosition(screen.x + (screen.w - image.GetWidth()) / 2, sprite_y, 30);
+    return sprite;
+}
+
+fun message_callback(text) {
+    global.message_sprite = show_text(text, row.y + icon.size + 48 * scale);
+}
+
+fun hide_message_callback(text) {
+    global.message_sprite = NULL;
+}
+
+if (!booting) {
+    for (i = 0; i < count; i++) dim[i].SetOpacity(0);
+    if (mode == "reboot") caption = "Restarting";
+    else if (mode == "shutdown") caption = "Shutting down";
+    else caption = "Please wait";
+    caption_sprite = show_text(caption, row.y + 8 * scale);
+}
+
+Plymouth.SetUpdateStatusFunction(status_callback);
+Plymouth.SetRefreshFunction(refresh_callback);
+Plymouth.SetDisplayMessageFunction(message_callback);
+Plymouth.SetHideMessageFunction(hide_message_callback);

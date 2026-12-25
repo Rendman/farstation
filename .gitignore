@@ -1,0 +1,16 @@
+/.build/
+/config/build.local.conf
+/dist/
+/downloads/
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.ruff_cache/
+.venv/
+/.agents/
+/.codex/
+/.aws/
+*.swp
+*.swo
+*~
+.DS_Store
